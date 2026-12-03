@@ -1,7 +1,7 @@
 const express=require('express'),crypto=require('crypto'),path=require('path');
 const db=require('./db');
 const app=express();app.use(express.json({limit:'100kb'}));
-app.get('/',(q,r)=>r.sendFile(path.join(__dirname,'index.html')));
+app.get('/',(q,r)=>r.type('html').send(require('fs').readFileSync(path.join(__dirname,'index.html'),'utf8')));
 const hash=(pw,salt=crypto.randomBytes(16).toString('hex'))=>salt+':'+crypto.scryptSync(pw,salt,64).toString('hex');
 const check=(pw,h)=>{const [s,x]=h.split(':');const y=crypto.scryptSync(pw,s,64).toString('hex');return crypto.timingSafeEqual(Buffer.from(x),Buffer.from(y))};
 const wrap=f=>(a,b,c)=>f(a,b,c).catch(e=>{console.error(e);b.status(500).json({error:'خطأ في الخادم'})});
@@ -60,11 +60,12 @@ app.post('/api/chats/:id/messages',auth,need('teacher','student'),wrap(async(req
   if(!await allowed(req.user,req.params.id))return res.status(403).json({error:'غير مسموح'});
   res.json((await db.q('INSERT INTO messages(pair_id,sender_id,body) VALUES($1,$2,$3) RETURNING id',[req.params.id,req.user.id,b]))[0]);
 }));
-(async()=>{
+const ready=(async()=>{
   await db.init();
   if(process.env.OWNER_EMAIL&&process.env.OWNER_PASSWORD){
     const e=process.env.OWNER_EMAIL.toLowerCase();
     if(!(await db.q('SELECT 1 FROM users WHERE email=$1',[e])).length)await db.q("INSERT INTO users(name,email,pass,role) VALUES('المشرف',$1,$2,'supervisor')",[e,hash(process.env.OWNER_PASSWORD)]);
   }
-  app.listen(process.env.PORT||3000,()=>console.log('up'));
 })();
+module.exports={app,ready};
+if(require.main===module)ready.then(()=>app.listen(process.env.PORT||3000,()=>console.log('up')));
