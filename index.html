@@ -28,18 +28,24 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 async function api(p,o={}){const r=await fetch('/api/'+p,{method:o.method||(o.body?'POST':'GET'),headers:{'Content-Type':'application/json',Authorization:'Bearer '+tok},body:o.body&&JSON.stringify(o.body)});const j=await r.json().catch(()=>({}));if(r.status===401&&me){logout(true)}if(!r.ok)throw new Error(j.error||'خطأ');return j}
 function logout(q){clearInterval(poll);if(!q&&tok)api('logout',{method:'POST',body:{}}).catch(()=>{});localStorage.removeItem('t');tok=null;me=null;$('#out').hidden=true;authView()}
 $('#out').onclick=()=>logout();
-function authView(mode='login'){
+async function authView(mode='login'){
+  let setup=false;try{setup=(await (await fetch('/api/setup')).json()).open}catch{}
   app.innerHTML=`<div class="card hero"><h2>تعلّم القرآن مع معلم يتابعك</h2><p>حلقات، متابعة، ومحادثة مباشرة مع معلمك</p></div>
-  <div class="card"><div id="f">${mode==='reg'?'<input id="n" placeholder="الاسم">':''}<input id="e" type="email" placeholder="البريد الإلكتروني"><input id="p" type="password" placeholder="كلمة المرور">
-  <div class="err" id="er"></div><button class="p" id="go">${mode==='reg'?'إنشاء حساب طالب':'دخول'}</button></div>
-  <p style="text-align:center"><a class="l" id="sw">${mode==='reg'?'عندي حساب':'حساب جديد (طالب)'}</a></p></div>`;
-  $('#sw').onclick=()=>authView(mode==='reg'?'login':'reg');
-  $('#go').onclick=async()=>{try{const j=await api(mode==='reg'?'register':'login',{body:{name:$('#n')?.value,email:$('#e').value,password:$('#p').value}});tok=j.token;localStorage.t=tok;me=j.user;home()}catch(e){$('#er').textContent=e.message}}
+  <div class="card"><div id="f">${mode!=='login'?'<input id="n" placeholder="الاسم">':''}<input id="e" type="email" placeholder="البريد الإلكتروني"><input id="p" type="password" placeholder="${mode==='login'?'كلمة المرور':'كلمة مرور جديدة (٨ أحرف على الأقل)'}">
+  <div class="err" id="er"></div><button class="p" id="go">${mode==='reg'?'إنشاء حساب طالب':mode==='claim'?'إنشاء حساب المشرف':'دخول'}</button></div>
+  <p style="text-align:center"><a class="l" id="sw">${mode==='login'?'حساب جديد (طالب)':'عندي حساب'}</a></p>${setup&&mode!=='claim'?'<p style="text-align:center"><a class="l" id="cl">إعداد حساب المشرف (أول مرة)</a></p>':''}</div>`;
+  if($('#cl'))$('#cl').onclick=()=>authView('claim');
+  $('#sw').onclick=()=>authView(mode==='login'?'reg':'login');
+  $('#go').onclick=async()=>{try{const j=await api(mode==='reg'?'register':mode==='claim'?'claim':'login',{body:{name:$('#n')?.value,email:$('#e').value,password:$('#p').value}});tok=j.token;localStorage.t=tok;me=j.user;home()}catch(e){$('#er').textContent=e.message}}
 }
 function home(){
   $('#out').hidden=false;
   app.innerHTML=`<div class="card"><b>${esc(me.name)}</b> <span class="tag">${roleAr[me.role]}</span></div><div id="box"></div>`;
-  if(me.role==='supervisor')admin();chats();
+  if(me.role==='supervisor')admin();chats();pwCard();
+}
+function pwCard(){
+  const d=document.createElement('div');d.className='card';d.innerHTML=`<b>تغيير كلمة المرور</b><input id="pc" type="password" placeholder="كلمة المرور الحالية"><input id="pn" type="password" placeholder="كلمة المرور الجديدة (٨ أحرف على الأقل)"><div class="err" id="pe"></div><button class="p" id="pb2">تغيير</button>`;
+  app.appendChild(d);$('#pb2').onclick=async()=>{try{await api('password',{body:{current:$('#pc').value,password:$('#pn').value}});$('#pe').style.color='#145c44';$('#pe').textContent='تم تغيير كلمة المرور ✓';$('#pc').value=$('#pn').value=''}catch(e){$('#pe').style.color='#b3261e';$('#pe').textContent=e.message}}
 }
 async function admin(){
   const [us]=[await api('users')];
