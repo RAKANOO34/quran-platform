@@ -1,0 +1,74 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>منصة القرآن</title>
+<link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--g:#0b3d2e;--g2:#145c44;--gold:#c9a24b;--bg:#f6f3ea;--ink:#1c2b25}
+*{box-sizing:border-box}body{margin:0;font-family:Cairo,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:linear-gradient(135deg,var(--g),var(--g2));color:#fff;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;border-bottom:3px solid var(--gold)}
+header h1{font:700 22px Amiri,serif;margin:0;color:var(--gold)}header button{background:none;border:1px solid var(--gold);color:var(--gold);border-radius:8px;padding:4px 10px;font:inherit}
+main{max-width:720px;margin:0 auto;padding:16px}
+.card{background:#fff;border-radius:14px;padding:16px;margin-bottom:14px;box-shadow:0 2px 10px #0b3d2e14}
+.hero{text-align:center;padding:28px 12px}.hero h2{font:700 30px Amiri,serif;color:var(--g);margin:0 0 6px}.hero p{margin:0;color:#4b6358}
+input,select{width:100%;padding:11px;border:1px solid #cfd8d2;border-radius:10px;font:inherit;margin:5px 0;background:#fff}
+button.p{width:100%;background:var(--g);color:#fff;border:0;border-radius:10px;padding:12px;font:600 16px Cairo;margin-top:6px}
+button.p:active{background:var(--g2)}a.l{color:var(--g2);cursor:pointer;text-decoration:underline}
+.row{display:flex;gap:8px;align-items:center}.err{color:#b3261e;min-height:20px;font-size:14px}
+.chat{height:55vh;overflow:auto;background:#efeadb;border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px}
+.m{max-width:80%;padding:8px 12px;border-radius:14px;background:#fff;align-self:flex-start}.m.me{background:#d4ead9;align-self:flex-end}.m small{display:block;color:#6b7c73;font-size:11px}
+.item{padding:12px;border-bottom:1px solid #eee;cursor:pointer;display:flex;justify-content:space-between}.item:last-child{border:0}
+.notice{background:#fff7e0;border:1px solid var(--gold);border-radius:10px;padding:8px;font-size:13px;margin:8px 0}
+.tag{background:var(--gold);color:#fff;border-radius:8px;padding:1px 8px;font-size:12px}
+</style></head><body>
+<header><h1>﷽ منصة القرآن</h1><button id="out" hidden>خروج</button></header>
+<main id="app"></main>
+<script>
+const $=s=>document.querySelector(s),app=$('#app');let tok=localStorage.t,me=null,poll;
+const roleAr={student:'طالب',teacher:'معلم',supervisor:'مشرف'};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function api(p,o={}){const r=await fetch('/api/'+p,{method:o.method||(o.body?'POST':'GET'),headers:{'Content-Type':'application/json',Authorization:'Bearer '+tok},body:o.body&&JSON.stringify(o.body)});const j=await r.json().catch(()=>({}));if(r.status===401&&me){logout(true)}if(!r.ok)throw new Error(j.error||'خطأ');return j}
+function logout(q){clearInterval(poll);if(!q&&tok)api('logout',{method:'POST',body:{}}).catch(()=>{});localStorage.removeItem('t');tok=null;me=null;$('#out').hidden=true;authView()}
+$('#out').onclick=()=>logout();
+function authView(mode='login'){
+  app.innerHTML=`<div class="card hero"><h2>تعلّم القرآن مع معلم يتابعك</h2><p>حلقات، متابعة، ومحادثة مباشرة مع معلمك</p></div>
+  <div class="card"><div id="f">${mode==='reg'?'<input id="n" placeholder="الاسم">':''}<input id="e" type="email" placeholder="البريد الإلكتروني"><input id="p" type="password" placeholder="كلمة المرور">
+  <div class="err" id="er"></div><button class="p" id="go">${mode==='reg'?'إنشاء حساب طالب':'دخول'}</button></div>
+  <p style="text-align:center"><a class="l" id="sw">${mode==='reg'?'عندي حساب':'حساب جديد (طالب)'}</a></p></div>`;
+  $('#sw').onclick=()=>authView(mode==='reg'?'login':'reg');
+  $('#go').onclick=async()=>{try{const j=await api(mode==='reg'?'register':'login',{body:{name:$('#n')?.value,email:$('#e').value,password:$('#p').value}});tok=j.token;localStorage.t=tok;me=j.user;home()}catch(e){$('#er').textContent=e.message}}
+}
+function home(){
+  $('#out').hidden=false;
+  app.innerHTML=`<div class="card"><b>${esc(me.name)}</b> <span class="tag">${roleAr[me.role]}</span></div><div id="box"></div>`;
+  if(me.role==='supervisor')admin();chats();
+}
+async function admin(){
+  const [us]=[await api('users')];
+  const T=us.filter(u=>u.role==='teacher'),S=us.filter(u=>u.role==='student');
+  const opt=a=>a.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('');
+  const d=document.createElement('div');d.className='card';d.innerHTML=`<b>إدارة الحسابات</b>
+  <input id="an" placeholder="اسم المعلم / المشرف"><input id="ae" placeholder="البريد"><input id="ap" type="password" placeholder="كلمة المرور"><select id="ar"><option value="teacher">معلم</option><option value="supervisor">مشرف</option></select>
+  <button class="p" id="ac">إضافة</button><div class="err" id="aerr"></div><hr><b>ربط معلم بطالب</b>
+  <select id="pt">${opt(T)}</select><select id="ps">${opt(S)}</select><button class="p" id="pb">ربط</button><div class="err" id="perr"></div>
+  <small>المعلمون: ${T.length} · الطلاب: ${S.length}</small>`;
+  app.appendChild(d);
+  $('#ac').onclick=async()=>{try{await api('users',{body:{name:$('#an').value,email:$('#ae').value,password:$('#ap').value,role:$('#ar').value}});home()}catch(e){$('#aerr').textContent=e.message}};
+  $('#pb').onclick=async()=>{try{await api('pairs',{body:{teacher_id:+$('#pt').value,student_id:+$('#ps').value}});home()}catch(e){$('#perr').textContent=e.message}};
+}
+async function chats(){
+  const cs=await api('chats');const d=document.createElement('div');d.className='card';
+  d.innerHTML=`<b>${me.role==='supervisor'?'كل المحادثات (مراقبة)':'محادثاتي'}</b>`+(cs.length?cs.map(c=>`<div class="item" data-id="${c.id}"><span>${me.role==='student'?'المعلم: '+esc(c.teacher):me.role==='teacher'?'الطالب: '+esc(c.student):esc(c.teacher)+' ⇄ '+esc(c.student)}</span><span>‹</span></div>`).join(''):'<p>لا توجد محادثات بعد. يربطك المشرف بمعلم أو طالب.</p>');
+  app.appendChild(d);d.querySelectorAll('.item').forEach(i=>i.onclick=()=>openChat(cs.find(c=>c.id==i.dataset.id)));
+}
+function openChat(c){
+  const ro=me.role==='supervisor';
+  app.innerHTML=`<div class="card"><div class="row"><a class="l" id="bk">‹ رجوع</a><b>${esc(c.teacher)} ⇄ ${esc(c.student)}</b></div>
+  <div class="notice">🔒 هذه المحادثة يشرف عليها مشرف المنصة لحماية الطلاب.</div><div class="chat" id="ch"></div>
+  ${ro?'<p class="notice">عرض للمشرف فقط (قراءة).</p>':'<div class="row"><input id="mi" placeholder="اكتب رسالة..."><button class="p" id="sd" style="width:80px;margin:0">إرسال</button></div>'}</div>`;
+  $('#bk').onclick=()=>{clearInterval(poll);home()};
+  let last=0;const load=async()=>{const ms=await api(`chats/${c.id}/messages`);const ch=$('#ch');if(!ch)return;if(ms.length&&ms[ms.length-1].id===last)return;last=ms.length?ms[ms.length-1].id:0;
+    ch.innerHTML=ms.map(m=>`<div class="m ${m.sender_id===me.id?'me':''}"><small>${esc(m.sender)} · ${new Date(m.created_at).toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'})}</small>${esc(m.body)}</div>`).join('')||'<small>ابدأ المحادثة</small>';ch.scrollTop=ch.scrollHeight};
+  load();clearInterval(poll);poll=setInterval(load,3000);
+  if(!ro){const send=async()=>{const v=$('#mi').value.trim();if(!v)return;$('#mi').value='';await api(`chats/${c.id}/messages`,{body:{body:v}});load()};$('#sd').onclick=send;$('#mi').onkeydown=e=>e.key==='Enter'&&send()}
+}
+(async()=>{if(tok){try{me=await api('me');home();return}catch{}}authView()})();
+</script></body></html>
