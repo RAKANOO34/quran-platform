@@ -3,7 +3,7 @@ const db=require('./db');
 const app=express();app.use(express.json({limit:'100kb'}));
 app.get('/',(q,r)=>r.type('html').send(require('fs').readFileSync(path.join(__dirname,'index.html'),'utf8')));
 const hash=(pw,salt=crypto.randomBytes(16).toString('hex'))=>salt+':'+crypto.scryptSync(pw,salt,64).toString('hex');
-const check=(pw,h)=>{const [s,x]=h.split(':');const y=crypto.scryptSync(pw,s,64).toString('hex');return crypto.timingSafeEqual(Buffer.from(x),Buffer.from(y))};
+const check=(pw,h)=>{const [s,x]=String(h).split(':');if(!x)return false;const y=crypto.scryptSync(pw,s,64).toString('hex');return crypto.timingSafeEqual(Buffer.from(x),Buffer.from(y))};
 const wrap=f=>(a,b,c)=>f(a,b,c).catch(e=>{console.error(e);b.status(500).json({error:'خطأ في الخادم'})});
 const auth=wrap(async(req,res,next)=>{
   const t=(req.headers.authorization||'').replace('Bearer ','');
@@ -28,6 +28,25 @@ app.post('/api/login',wrap(async(req,res)=>{
   const u=r[0];res.json({token:await login(u.id),user:{id:u.id,name:u.name,email:u.email,role:u.role}});
 }));
 app.post('/api/logout',auth,wrap(async(req,res)=>{await db.q('DELETE FROM sessions WHERE token=$1',[req.token]);res.json({ok:true})}));
+const open=async()=>(await db.q("SELECT 1 FROM users WHERE role='supervisor' AND pass='UNCLAIMED' AND NOT COALESCE(claimed,false)")).length>0;
+app.get('/api/setup',wrap(async(req,res)=>res.json({open:await open()})));
+app.post('/api/claim',wrap(async(req,res)=>{
+  if(!await open())return res.status(403).json({error:'تم إعداد الحساب'});
+  const {name,email,password}=req.body||{};
+  if(!name||!email||!password||password.length<8)return res.status(400).json({error:'كلمة المرور ٨ أحرف على الأقل'});
+  const e=String(email).trim().toLowerCase();
+  const u=(await db.q("UPDATE users SET name=$1,email=$2,pass=$3,claimed=true WHERE role='supervisor' AND pass='UNCLAIMED' RETURNING id,name,email,role",[name.trim(),e,hash(password)]))[0];
+  res.json({token:await login(u.id),user:u});
+}));
+app.post('/api/password',auth,wrap(async(req,res)=>{
+  const {current,password}=req.body||{};
+  if(!password||password.length<8)return res.status(400).json({error:'كلمة المرور الجديدة ٨ أحرف على الأقل'});
+  const r=await db.q('SELECT pass FROM users WHERE id=$1',[req.user.id]);
+  if(!check(String(current||''),r[0].pass))return res.status(400).json({error:'كلمة المرور الحالية غير صحيحة'});
+  await db.q('UPDATE users SET pass=$1 WHERE id=$2',[hash(password),req.user.id]);
+  await db.q('DELETE FROM sessions WHERE user_id=$1 AND token<>$2',[req.user.id,req.token]);
+  res.json({ok:true});
+}));
 app.get('/api/me',auth,(req,res)=>res.json(req.user));
 // supervisor: users and pairing
 app.get('/api/users',auth,need('supervisor'),wrap(async(req,res)=>res.json(await db.q('SELECT id,name,email,role,active FROM users ORDER BY id'))));
@@ -62,10 +81,10 @@ app.post('/api/chats/:id/messages',auth,need('teacher','student'),wrap(async(req
 }));
 const ready=(async()=>{
   await db.init();
-  if(process.env.OWNER_EMAIL&&process.env.OWNER_PASSWORD){
-    const e=process.env.OWNER_EMAIL.toLowerCase();
-    if(!(await db.q('SELECT 1 FROM users WHERE email=$1',[e])).length)await db.q("INSERT INTO users(name,email,pass,role) VALUES('المشرف',$1,$2,'supervisor')",[e,hash(process.env.OWNER_PASSWORD)]);
-  }
+  await db.q('ALTER TABLE users ADD COLUMN IF NOT EXISTS claimed BOOLEAN DEFAULT FALSE');
+  const sup=await db.q("SELECT id,claimed FROM users WHERE role='supervisor' ORDER BY id LIMIT 1");
+  if(!sup.length)await db.q("INSERT INTO users(name,email,pass,role) VALUES('المشرف','admin@quran-platform.app','UNCLAIMED','supervisor')");
+  else if(!sup[0].claimed)await db.q("UPDATE users SET pass='UNCLAIMED' WHERE id=$1",[sup[0].id]);
 })();
 module.exports={app,ready};
 if(require.main===module)ready.then(()=>app.listen(process.env.PORT||3000,()=>console.log('up')));
