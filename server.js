@@ -21,11 +21,21 @@ app.post('/api/register',wrap(async(req,res)=>{
   const u=(await db.q("INSERT INTO users(name,email,pass,role) VALUES($1,$2,$3,'student') RETURNING id,name,email,role",[String(name).trim(),e,hash(password)]))[0];
   res.json({token:await login(u.id),user:u});
 }));
+app.post('/api/register-teacher',wrap(async(req,res)=>{
+  const {name,email,password}=req.body||{};
+  if(!name||!email||!password||password.length<6)return res.status(400).json({error:'املأ كل الحقول (كلمة المرور ٦ أحرف على الأقل)'});
+  const e=String(email).trim().toLowerCase();
+  if((await db.q('SELECT 1 FROM users WHERE email=$1',[e])).length)return res.status(409).json({error:'البريد مستخدم'});
+  await db.q("INSERT INTO users(name,email,pass,role,active,pending) VALUES($1,$2,$3,'teacher',false,true)",[String(name).trim(),e,hash(password)]);
+  res.json({pending:true});
+}));
 app.post('/api/login',wrap(async(req,res)=>{
   const {email,password}=req.body||{};
-  const r=await db.q('SELECT * FROM users WHERE email=$1 AND active',[String(email||'').trim().toLowerCase()]);
+  const r=await db.q('SELECT * FROM users WHERE email=$1',[String(email||'').trim().toLowerCase()]);
   if(!r[0]||!check(String(password||''),r[0].pass))return res.status(401).json({error:'البريد أو كلمة المرور غير صحيحة'});
-  const u=r[0];res.json({token:await login(u.id),user:{id:u.id,name:u.name,email:u.email,role:u.role}});
+  const u=r[0];
+  if(!u.active)return res.status(403).json({error:u.pending?'حسابك بانتظار موافقة المشرف':'الحساب موقوف'});
+  res.json({token:await login(u.id),user:{id:u.id,name:u.name,email:u.email,role:u.role}});
 }));
 app.post('/api/logout',auth,wrap(async(req,res)=>{await db.q('DELETE FROM sessions WHERE token=$1',[req.token]);res.json({ok:true})}));
 const open=async()=>(await db.q("SELECT 1 FROM users WHERE role='supervisor' AND pass='UNCLAIMED' AND NOT COALESCE(claimed,false)")).length>0;
@@ -56,13 +66,44 @@ app.post('/api/password',auth,wrap(async(req,res)=>{
 }));
 app.get('/api/me',auth,(req,res)=>res.json(req.user));
 // supervisor: users and pairing
-app.get('/api/users',auth,need('supervisor'),wrap(async(req,res)=>res.json(await db.q('SELECT id,name,email,role,active FROM users ORDER BY id'))));
+app.get('/api/users',auth,need('supervisor'),wrap(async(req,res)=>res.json(await db.q('SELECT id,name,email,role,active,COALESCE(pending,false) pending,created_at FROM users ORDER BY id'))));
 app.post('/api/users',auth,need('supervisor'),wrap(async(req,res)=>{
   const {name,email,password,role}=req.body||{};
   if(!['teacher','student','supervisor'].includes(role)||!name||!email||!password||password.length<6)return res.status(400).json({error:'بيانات ناقصة'});
   const e=String(email).trim().toLowerCase();
   if((await db.q('SELECT 1 FROM users WHERE email=$1',[e])).length)return res.status(409).json({error:'البريد مستخدم'});
   res.json((await db.q('INSERT INTO users(name,email,pass,role) VALUES($1,$2,$3,$4) RETURNING id,name,email,role',[name.trim(),e,hash(password),role]))[0]);
+}));
+app.post('/api/users/:id/approve',auth,need('supervisor'),wrap(async(req,res)=>{
+  const r=await db.q("UPDATE users SET active=true,pending=false WHERE id=$1 AND pending RETURNING id",[req.params.id]);
+  if(!r.length)return res.status(404).json({error:'لا يوجد طلب'});res.json({ok:true});
+}));
+app.post('/api/users/:id/reject',auth,need('supervisor'),wrap(async(req,res)=>{
+  const r=await db.q("DELETE FROM users WHERE id=$1 AND pending RETURNING id",[req.params.id]);
+  if(!r.length)return res.status(404).json({error:'لا يوجد طلب'});res.json({ok:true});
+}));
+app.get('/api/overview',auth,need('supervisor'),wrap(async(req,res)=>{
+  const n=async sql=>(await db.q(sql))[0].n;
+  const totals={teachers:await n("SELECT count(*)::int n FROM users WHERE role='teacher' AND active"),students:await n("SELECT count(*)::int n FROM users WHERE role='student' AND active"),pending:await n("SELECT count(*)::int n FROM users WHERE pending"),courses:await n('SELECT count(*)::int n FROM courses'),messages7:await n("SELECT count(*)::int n FROM messages WHERE created_at>now()-interval '7 days'"),toReview:await n("SELECT count(*)::int n FROM assignments WHERE status='submitted'"),certs:await n('SELECT count(*)::int n FROM certificates')};
+  const teachers=await db.q(`SELECT u.id,u.name,
+    (SELECT count(*) FROM pairs p WHERE p.teacher_id=u.id)::int students,
+    (SELECT count(*) FROM courses c WHERE c.teacher_id=u.id)::int courses,
+    (SELECT count(*) FROM assignments a JOIN pairs p ON p.id=a.pair_id WHERE p.teacher_id=u.id)::int assigned,
+    (SELECT count(*) FROM assignments a JOIN pairs p ON p.id=a.pair_id WHERE p.teacher_id=u.id AND a.status='submitted')::int to_review,
+    (SELECT count(*) FROM messages m JOIN pairs p ON p.id=m.pair_id WHERE m.sender_id=u.id AND m.created_at>now()-interval '7 days')::int msgs7,
+    (SELECT max(m.created_at) FROM messages m WHERE m.sender_id=u.id) last_active
+    FROM users u WHERE u.role='teacher' AND u.active ORDER BY u.id`);
+  const students=await db.q(`SELECT u.id,u.name,
+    (SELECT string_agg(t.name,'، ') FROM pairs p JOIN users t ON t.id=p.teacher_id WHERE p.student_id=u.id) teacher,
+    (SELECT count(*) FROM progress pr WHERE pr.user_id=u.id)::int lessons_done,
+    COALESCE((SELECT sum(to_ayah-from_ayah+1) FROM hifz h WHERE h.user_id=u.id),0)::int ayahs,
+    (SELECT count(*) FROM assignments a JOIN pairs p ON p.id=a.pair_id WHERE p.student_id=u.id AND a.status='reviewed')::int reviewed,
+    (SELECT count(*) FROM certificates c WHERE c.user_id=u.id)::int certs,
+    (SELECT max(m.created_at) FROM messages m WHERE m.sender_id=u.id) last_active
+    FROM users u WHERE u.role='student' AND u.active ORDER BY u.id`);
+  const recent=await db.q(`SELECT m.created_at,s.name sender,t.name teacher,st.name student,left(m.body,80) body FROM messages m JOIN users s ON s.id=m.sender_id JOIN pairs p ON p.id=m.pair_id JOIN users t ON t.id=p.teacher_id JOIN users st ON st.id=p.student_id ORDER BY m.id DESC LIMIT 10`);
+  const pending=await db.q("SELECT id,name,email,created_at FROM users WHERE pending ORDER BY id");
+  res.json({totals,teachers,students,recent,pending});
 }));
 app.post('/api/pairs',auth,need('supervisor'),wrap(async(req,res)=>{
   const {teacher_id,student_id}=req.body||{};
