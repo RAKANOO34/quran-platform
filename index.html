@@ -84,6 +84,35 @@ async function work(){
   box.querySelectorAll('.sb').forEach(b=>b.onclick=async()=>{await api(`assignments/${b.dataset.id}/submit`,{body:{note:q('sn',b.dataset.id).value}});work()});
   box.querySelectorAll('.rb').forEach(b=>b.onclick=async()=>{try{await api(`assignments/${b.dataset.id}/review`,{body:{grade:q('rg',b.dataset.id).value,feedback:q('rf',b.dataset.id).value}});work()}catch(e){alert(e.message)}});
 }
+async function course(id){
+  await course0(id);
+  const c=await api('courses/'+id),box=document.createElement('div');app.appendChild(box);
+  const qz=await api(`courses/${id}/quiz`);
+  if(c.can_edit){
+    box.innerHTML=`<div class="card"><b>أسئلة الاختبار (${qz.questions.length})</b>${qz.questions.map((q,i)=>`<p><b>${i+1}. ${esc(q.q)}</b><br>${q.options.map((o,j)=>`<small>${j===q.correct?'✅':'▫️'} ${esc(o)}</small>`).join('<br>')}</p>`).join('')}
+    <input id="qq" placeholder="نص السؤال"><input class="qo" placeholder="الخيار ١"><input class="qo" placeholder="الخيار ٢"><input class="qo" placeholder="الخيار ٣ (اختياري)"><input class="qo" placeholder="الخيار ٤ (اختياري)">
+    <select id="qc"><option value="0">الصحيح: الخيار ١</option><option value="1">الصحيح: الخيار ٢</option><option value="2">الصحيح: الخيار ٣</option><option value="3">الصحيح: الخيار ٤</option></select><input id="qe" placeholder="شرح الإجابة (اختياري)"><div class="err" id="qr"></div><button class="p" id="qa">إضافة سؤال</button></div>`;
+    $('#qa').onclick=async()=>{try{await api(`courses/${id}/questions`,{body:{q:$('#qq').value,options:[...document.querySelectorAll('.qo')].map(i=>i.value),correct:+$('#qc').value,explain:$('#qe').value}});course(id)}catch(e){$('#qr').textContent=e.message}};
+    return;
+  }
+  if(me.role!=='student')return;
+  const ce=await api(`courses/${id}/certificate`);
+  const lessonsOk=ce.done>=ce.lessons&&ce.lessons>0;
+  let html='';
+  if(qz.questions.length)html+=`<div class="card" id="qzc"><b>اختبار الدورة</b><p><small>${qz.questions.length} أسئلة · النجاح ${qz.pass}%${qz.best!==null?' · أفضل نتيجة: '+qz.best+'%':''}</small></p><button class="p" id="qs">${qz.best===null?'ابدأ الاختبار':'أعد الاختبار'}</button></div>`;
+  html+=`<div class="card"><b>الشهادة</b><p><small>${lessonsOk?'✅':'⬜'} إنهاء كل الدروس (${ce.done}/${ce.lessons})${ce.has_quiz?`<br>${ce.best!==null&&ce.best>=ce.pass?'✅':'⬜'} اجتياز الاختبار (${ce.pass}%)`:''}</small></p>${ce.code?`<a class="p" style="display:block;text-align:center;text-decoration:none;padding:12px;border-radius:10px;background:var(--gold);color:#fff;font-weight:600" href="/verify/${ce.code}" target="_blank">عرض الشهادة</a>`:ce.eligible?'<button class="p" id="gc">احصل على شهادتك</button>':'<button class="p" disabled style="opacity:.5">أكمل المتطلبات أولًا</button>'}<div class="err" id="ge"></div></div>`;
+  box.innerHTML=html;
+  if($('#gc'))$('#gc').onclick=async()=>{try{await api(`courses/${id}/certificate`,{body:{}});course(id)}catch(e){$('#ge').textContent=e.message}};
+  if($('#qs'))$('#qs').onclick=()=>{
+    $('#qzc').innerHTML=`<b>اختبار الدورة</b>${qz.questions.map((q,i)=>`<div class="qb" data-q="${q.id}"><p><b>${i+1}. ${esc(q.q)}</b></p>${q.options.map((o,j)=>`<label style="display:block;padding:8px 4px"><input type="radio" style="width:auto" name="q${q.id}" value="${j}"> ${esc(o)}</label>`).join('')}</div>`).join('')}<button class="p" id="qsub">إرسال الإجابات</button>`;
+    $('#qsub').onclick=async()=>{
+      const answers={};qz.questions.forEach(q=>{const s=document.querySelector(`input[name=q${q.id}]:checked`);if(s)answers[q.id]=+s.value});
+      const r=await api(`courses/${id}/quiz`,{body:{answers}});
+      $('#qzc').innerHTML=`<b>النتيجة: ${r.score}/${r.total} (${r.pct}%)</b> <span class="tag" style="background:${r.passed?'#145c44':'#b3261e'}">${r.passed?'ناجح':'لم تنجح بعد'}</span>${r.results.map((x,i)=>`<p>${x.ok?'✅':'❌'} <b>${i+1}. ${esc(qz.questions[i].q)}</b><br><small>${x.ok?'':'الصحيح: '+esc(qz.questions[i].options[x.correct])}${x.explain?' · '+esc(x.explain):''}</small></p>`).join('')}<button class="p" id="qback">رجوع للدورة</button>`;
+      $('#qback').onclick=()=>course(id);
+    };
+  };
+}
 async function courses(){
   const cs=await api('courses'),box=$('#box'),staff=me.role!=='student';
   box.innerHTML=(staff?`<div class="card"><b>دورة جديدة</b><input id="ct" placeholder="عنوان الدورة"><input id="cd" placeholder="وصف قصير"><div class="err" id="ce"></div><button class="p" id="cb">إنشاء</button></div>`:'')+
@@ -91,7 +120,7 @@ async function courses(){
   box.querySelectorAll('.course').forEach(e=>e.onclick=()=>course(e.dataset.id));
   if(staff)$('#cb').onclick=async()=>{try{const r=await api('courses',{body:{title:$('#ct').value,description:$('#cd').value}});course(r.id)}catch(e){$('#ce').textContent=e.message}};
 }
-async function course(id){
+async function course0(id){
   const c=await api('courses/'+id);
   app.innerHTML=`<div class="card"><a class="l" id="bk">‹ رجوع</a><h3 style="margin:8px 0 2px">${esc(c.title)}</h3><small>${esc(c.teacher)}</small><p>${esc(c.description)}</p>
   ${c.can_edit?`<button class="p" id="pub">${c.published?'إلغاء النشر':'نشر الدورة للطلاب'}</button><div class="err" id="pe2"></div>`:''}</div>
