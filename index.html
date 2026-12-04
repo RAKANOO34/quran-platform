@@ -19,7 +19,7 @@ button.p:active{background:var(--g2)}a.l{color:var(--g2);cursor:pointer;text-dec
 .notice{background:#fff7e0;border:1px solid var(--gold);border-radius:10px;padding:8px;font-size:13px;margin:8px 0}
 .tag{background:var(--gold);color:#fff;border-radius:8px;padding:1px 8px;font-size:12px}
 textarea{width:100%;padding:11px;border:1px solid #cfd8d2;border-radius:10px;font:inherit;margin:5px 0;min-height:70px}
-.tabs{position:sticky;bottom:0;display:flex;background:#fff;border-top:2px solid var(--gold);margin:16px -16px -16px}.tabs a{flex:1;text-align:center;padding:13px 0;color:#4b6358;font-weight:600;cursor:pointer}.tabs a.on{color:var(--g);border-top:3px solid var(--g);margin-top:-3px}
+.tabs{position:sticky;bottom:0;display:flex;background:#fff;border-top:2px solid var(--gold);margin:16px -16px -16px}.tabs a{flex:1;text-align:center;padding:13px 0;font-size:14px;color:#4b6358;font-weight:600;cursor:pointer}.tabs a.on{color:var(--g);border-top:3px solid var(--g);margin-top:-3px}
 .vid{position:relative;padding-top:56.25%;margin:10px 0;border-radius:12px;overflow:hidden;background:#000}.vid iframe{position:absolute;inset:0;width:100%;height:100%;border:0}.vidv{width:100%;border-radius:12px;margin:10px 0}
 .bar{height:8px;background:#e6e0cf;border-radius:8px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:var(--gold)}.course{cursor:pointer}
 </style></head><body>
@@ -46,9 +46,9 @@ let tab=localStorage.tab||'courses';
 function home(){
   clearInterval(poll);$('#out').hidden=false;
   app.innerHTML=`<div class="card"><b>${esc(me.name)}</b> <span class="tag">${roleAr[me.role]}</span></div><div id="box"></div>
-  <nav class="tabs"><a data-t="courses">الدروس</a><a data-t="chats">المحادثات</a><a data-t="acct">الحساب</a></nav>`;
+  <nav class="tabs"><a data-t="courses">الدروس</a><a data-t="work">الواجبات</a>${me.role==='student'?'<a data-t="hifz">الحفظ</a>':''}<a data-t="chats">المحادثات</a><a data-t="acct">الحساب</a></nav>`;
   document.querySelectorAll('.tabs a').forEach(a=>{if(a.dataset.t===tab)a.classList.add('on');a.onclick=()=>{tab=a.dataset.t;localStorage.tab=tab;home()}});
-  if(tab==='courses')courses();else if(tab==='chats')chats();else{if(me.role==='supervisor')admin();pwCard()}
+  if(tab==='courses')courses();else if(tab==='chats')chats();else if(tab==='work')work();else if(tab==='hifz'&&me.role==='student')hifz();else{if(me.role==='supervisor')admin();pwCard()}
 }
 const ytId=u=>{const m=String(u).match(/(?:youtu\.be\/|v=|embed\/|shorts\/)([\w-]{11})/);return m&&m[1]};
 function player(u){
@@ -56,6 +56,33 @@ function player(u){
   const y=ytId(u);if(y)return `<div class="vid"><iframe src="https://www.youtube-nocookie.com/embed/${y}" allowfullscreen loading="lazy"></iframe></div>`;
   if(/\.(mp4|webm|ogg)(\?|$)/i.test(u))return `<video class="vidv" controls preload="metadata" src="${esc(u)}"></video>`;
   return `<p><a class="l" href="${esc(u)}" target="_blank" rel="noopener">فتح الفيديو</a></p>`;
+}
+let SUR=null;const surList=async()=>SUR||(SUR=await (await fetch('/api/surahs')).json());
+const surOpts=a=>a.map((s,i)=>`<option value="${i+1}">${i+1}. ${esc(s[0])} (${s[1]})</option>`).join('');
+const gradeCls={'ممتاز':'#145c44','جيد':'#8a6d1d','يحتاج مراجعة':'#b3261e'};
+async function hifz(){
+  const sur=await surList(),d=await api('hifz'),box=$('#box'),pct=(100*d.total/d.of).toFixed(1);
+  box.innerHTML=`<div class="card"><b>حفظي</b><p style="font:700 34px Amiri,serif;margin:6px 0;color:var(--g)">${d.total} <small style="font:14px Cairo">آية من ${d.of}</small></p><div class="bar"><i style="width:${pct}%"></i></div><small>${pct}%</small></div>
+  <div class="card"><b>أضف ما حفظته</b><select id="hs">${surOpts(sur)}</select><div class="row"><input id="hf" type="number" min="1" placeholder="من آية"><input id="ht" type="number" min="1" placeholder="إلى آية"></div><div class="err" id="he"></div><button class="p" id="hb">إضافة</button></div>
+  <div class="card"><b>سجل الحفظ</b>${d.rows.map(r=>`<div class="item"><span>${esc(sur[r.surah-1][0])} ${r.from_ayah}–${r.to_ayah}</span><a class="l hd" data-id="${r.id}">حذف</a></div>`).join('')||'<p>لم تسجل شيئًا بعد.</p>'}</div>`;
+  $('#hb').onclick=async()=>{try{await api('hifz',{body:{surah:$('#hs').value,from_ayah:+$('#hf').value,to_ayah:+$('#ht').value}});hifz()}catch(e){$('#he').textContent=e.message}};
+  box.querySelectorAll('.hd').forEach(a=>a.onclick=async()=>{await api('hifz/'+a.dataset.id,{method:'DELETE'});hifz()});
+}
+async function work(){
+  const sur=await surList(),as=await api('assignments'),box=$('#box');
+  let form='';
+  if(me.role==='teacher'){const cs=await api('chats');form=`<div class="card"><b>واجب جديد</b>${cs.length?`<select id="wp">${cs.map(c=>`<option value="${c.id}">${esc(c.student)}</option>`).join('')}</select><select id="wk"><option>حفظ</option><option>مراجعة</option><option>تلاوة</option></select><select id="ws">${surOpts(sur)}</select><div class="row"><input id="wf" type="number" min="1" placeholder="من آية"><input id="wt" type="number" min="1" placeholder="إلى آية"></div><input id="wd" type="date"><input id="wn" placeholder="ملاحظة (اختياري)"><div class="err" id="we"></div><button class="p" id="wb">إرسال الواجب</button>`:'<p>لا يوجد طلاب مربوطون بك بعد.</p>'}</div>`}
+  const st={new:'جديد',submitted:'بانتظار المراجعة',reviewed:'تمت المراجعة'};
+  box.innerHTML=form+(as.map(a=>`<div class="card"><div class="row" style="justify-content:space-between"><b>${a.kind}: ${esc(sur[a.surah-1][0])} ${a.from_ayah}–${a.to_ayah}</b><span class="tag">${st[a.status]}</span></div>
+   <small>${me.role==='student'?'المعلم: '+esc(a.teacher):me.role==='teacher'?'الطالب: '+esc(a.student):esc(a.teacher)+' ⇄ '+esc(a.student)}${a.due?' · موعد: '+String(a.due).slice(0,10):''}</small>
+   ${a.note?`<p>${esc(a.note)}</p>`:''}${a.student_note?`<p><small>الطالب:</small> ${esc(a.student_note)}</p>`:''}
+   ${a.status==='reviewed'?`<p><b style="color:${gradeCls[a.grade]}">${esc(a.grade)}</b> ${esc(a.feedback)}</p>`:''}
+   ${me.role==='student'&&a.status!=='reviewed'?`<input class="sn" data-id="${a.id}" placeholder="ملاحظة للمعلم (اختياري)"><button class="p sb" data-id="${a.id}">${a.status==='new'?'سمّعت الواجب':'إعادة التسليم'}</button>`:''}
+   ${me.role==='teacher'&&a.status==='submitted'?`<select class="rg" data-id="${a.id}"><option>ممتاز</option><option>جيد</option><option>يحتاج مراجعة</option></select><input class="rf" data-id="${a.id}" placeholder="تعليق"><button class="p rb" data-id="${a.id}">حفظ المراجعة</button>`:''}</div>`).join('')||'<div class="card">لا توجد واجبات.</div>');
+  if($('#wb'))$('#wb').onclick=async()=>{try{await api('assignments',{body:{pair_id:+$('#wp').value,kind:$('#wk').value,surah:$('#ws').value,from_ayah:+$('#wf').value,to_ayah:+$('#wt').value,due:$('#wd').value,note:$('#wn').value}});work()}catch(e){$('#we').textContent=e.message}};
+  const q=(c,id)=>box.querySelector(`.${c}[data-id="${id}"]`);
+  box.querySelectorAll('.sb').forEach(b=>b.onclick=async()=>{await api(`assignments/${b.dataset.id}/submit`,{body:{note:q('sn',b.dataset.id).value}});work()});
+  box.querySelectorAll('.rb').forEach(b=>b.onclick=async()=>{try{await api(`assignments/${b.dataset.id}/review`,{body:{grade:q('rg',b.dataset.id).value,feedback:q('rf',b.dataset.id).value}});work()}catch(e){alert(e.message)}});
 }
 async function courses(){
   const cs=await api('courses'),box=$('#box'),staff=me.role!=='student';
