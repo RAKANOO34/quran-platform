@@ -1,6 +1,8 @@
 const express=require('express'),crypto=require('crypto'),path=require('path');
 const db=require('./db');
 const app=express();app.use(express.json({limit:'1mb'}));
+const ASSETS=require('./assets');
+app.get('/img/:n.jpg',(q,r)=>{const b=ASSETS[q.params.n];if(!b)return r.status(404).end();r.set('Cache-Control','public,max-age=604800').type('jpeg').send(Buffer.from(b,'base64'))});
 app.get('/',(q,r)=>r.type('html').send(require('fs').readFileSync(path.join(__dirname,'index.html'),'utf8')));
 const hash=(pw,salt=crypto.randomBytes(16).toString('hex'))=>salt+':'+crypto.scryptSync(pw,salt,64).toString('hex');
 const check=(pw,h)=>{const [s,x]=String(h).split(':');if(!x)return false;const y=crypto.scryptSync(pw,s,64).toString('hex');return crypto.timingSafeEqual(Buffer.from(x),Buffer.from(y))};
