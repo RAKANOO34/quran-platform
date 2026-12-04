@@ -121,6 +121,47 @@ app.post('/api/lessons/:id/complete',auth,need('student'),wrap(async(req,res)=>{
   if(!l.length)return res.status(404).json({error:'غير موجود'});
   await db.q('INSERT INTO progress(user_id,lesson_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[req.user.id,req.params.id]);res.json({ok:true});
 }));
+
+// hifz & assignments
+const SUR=require('./surahs.json');
+const rng=(b)=>{const s=+b.surah,f=+b.from_ayah,t=+b.to_ayah;if(!(s>=1&&s<=114)||!Number.isInteger(f)||!Number.isInteger(t)||f<1||t<f||t>SUR[s-1][1])return null;return [s,f,t]};
+app.get('/api/surahs',(q,r)=>r.json(SUR));
+const mayView=async(u,sid)=>{if(u.id==sid)return true;if(u.role==='supervisor')return true;if(u.role==='teacher')return (await db.q('SELECT 1 FROM pairs WHERE teacher_id=$1 AND student_id=$2',[u.id,sid])).length>0;return false};
+app.get('/api/hifz',auth,wrap(async(req,res)=>{
+  const sid=req.query.student_id||req.user.id;
+  if(!await mayView(req.user,sid))return res.status(403).json({error:'غير مسموح'});
+  const rows=await db.q('SELECT id,surah,from_ayah,to_ayah,created_at FROM hifz WHERE user_id=$1 ORDER BY id DESC',[sid]);
+  const set=new Set();rows.forEach(r=>{for(let a=r.from_ayah;a<=r.to_ayah;a++)set.add(r.surah+':'+a)});
+  res.json({rows,total:set.size,of:6236});
+}));
+app.post('/api/hifz',auth,need('student'),wrap(async(req,res)=>{
+  const r=rng(req.body||{});if(!r)return res.status(400).json({error:'تحقق من السورة وأرقام الآيات'});
+  res.json((await db.q('INSERT INTO hifz(user_id,surah,from_ayah,to_ayah) VALUES($1,$2,$3,$4) RETURNING id',[req.user.id,...r]))[0]);
+}));
+app.delete('/api/hifz/:id',auth,need('student'),wrap(async(req,res)=>{await db.q('DELETE FROM hifz WHERE id=$1 AND user_id=$2',[req.params.id,req.user.id]);res.json({ok:true})}));
+app.get('/api/assignments',auth,wrap(async(req,res)=>{
+  const u=req.user,w=u.role==='student'?'p.student_id=$1':u.role==='teacher'?'p.teacher_id=$1':'$1::int IS NOT NULL';
+  res.json(await db.q(`SELECT a.id,a.pair_id,a.surah,a.from_ayah,a.to_ayah,a.kind,a.note,a.due,a.status,a.student_note,a.feedback,a.grade,t.name teacher,s.name student,p.student_id FROM assignments a JOIN pairs p ON p.id=a.pair_id JOIN users t ON t.id=p.teacher_id JOIN users s ON s.id=p.student_id WHERE ${w} ORDER BY a.id DESC`,[u.id]));
+}));
+app.post('/api/assignments',auth,need('teacher'),wrap(async(req,res)=>{
+  const b=req.body||{},r=rng(b);if(!r)return res.status(400).json({error:'تحقق من السورة وأرقام الآيات'});
+  if(!(await db.q('SELECT 1 FROM pairs WHERE id=$1 AND teacher_id=$2',[b.pair_id,req.user.id])).length)return res.status(403).json({error:'اختر أحد طلابك'});
+  const kind=['حفظ','مراجعة','تلاوة'].includes(b.kind)?b.kind:'حفظ';
+  const due=/^\d{4}-\d{2}-\d{2}$/.test(b.due||'')?b.due:null;
+  res.json((await db.q('INSERT INTO assignments(pair_id,surah,from_ayah,to_ayah,kind,note,due) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id',[b.pair_id,...r,kind,String(b.note||'').slice(0,500),due]))[0]);
+}));
+app.post('/api/assignments/:id/submit',auth,need('student'),wrap(async(req,res)=>{
+  const r=await db.q("UPDATE assignments a SET status='submitted',student_note=$2 FROM pairs p WHERE a.id=$1 AND p.id=a.pair_id AND p.student_id=$3 AND a.status<>'reviewed' RETURNING a.id",[req.params.id,String((req.body||{}).note||'').slice(0,500),req.user.id]);
+  if(!r.length)return res.status(404).json({error:'غير موجود'});res.json({ok:true});
+}));
+app.post('/api/assignments/:id/review',auth,need('teacher'),wrap(async(req,res)=>{
+  const b=req.body||{},grade=['ممتاز','جيد','يحتاج مراجعة'].includes(b.grade)?b.grade:'';
+  if(!grade)return res.status(400).json({error:'اختر التقدير'});
+  const r=await db.q("UPDATE assignments a SET status='reviewed',feedback=$2,grade=$3 FROM pairs p WHERE a.id=$1 AND p.id=a.pair_id AND p.teacher_id=$4 AND a.status='submitted' RETURNING a.id,a.kind,a.surah,a.from_ayah,a.to_ayah,p.student_id",[req.params.id,String(b.feedback||'').slice(0,500),grade,req.user.id]);
+  if(!r.length)return res.status(404).json({error:'لا يوجد تسليم لمراجعته'});
+  if(grade!=='يحتاج مراجعة'&&r[0].kind==='حفظ')await db.q('INSERT INTO hifz(user_id,surah,from_ayah,to_ayah) VALUES($1,$2,$3,$4)',[r[0].student_id,r[0].surah,r[0].from_ayah,r[0].to_ayah]);
+  res.json({ok:true});
+}));
 const ready=(async()=>{
   await db.init();
   await db.q('ALTER TABLE users ADD COLUMN IF NOT EXISTS claimed BOOLEAN DEFAULT FALSE');
