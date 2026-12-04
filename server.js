@@ -87,6 +87,15 @@ app.post('/api/users',auth,need('supervisor'),wrap(async(req,res)=>{
   if((await db.q('SELECT 1 FROM users WHERE email=$1',[e])).length)return res.status(409).json({error:'البريد مستخدم'});
   res.json((await db.q('INSERT INTO users(name,email,pass,role) VALUES($1,$2,$3,$4) RETURNING id,name,email,role',[name.trim(),e,hash(password),role]))[0]);
 }));
+app.post('/api/users/:id/password',auth,need('supervisor'),wrap(async(req,res)=>{
+  const p=String((req.body||{}).password||'');
+  if(p.length<8)return res.status(400).json({error:'كلمة المرور ٨ أحرف على الأقل'});
+  const u=await db.q("SELECT id FROM users WHERE id=$1 AND role IN ('teacher','student')",[req.params.id]);
+  if(!u.length)return res.status(404).json({error:'غير موجود'});
+  await db.q('UPDATE users SET pass=$1 WHERE id=$2',[hash(p),u[0].id]);
+  await db.q('DELETE FROM sessions WHERE user_id=$1',[u[0].id]);
+  res.json({ok:true});
+}));
 app.post('/api/users/:id/approve',auth,need('supervisor'),wrap(async(req,res)=>{
   const r=await db.q("UPDATE users SET active=true,pending=false WHERE id=$1 AND pending RETURNING id",[req.params.id]);
   if(!r.length)return res.status(404).json({error:'لا يوجد طلب'});res.json({ok:true});
