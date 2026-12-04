@@ -105,6 +105,11 @@ app.get('/api/overview',auth,need('supervisor'),wrap(async(req,res)=>{
   const pending=await db.q("SELECT id,name,email,created_at FROM users WHERE pending ORDER BY id");
   res.json({totals,teachers,students,recent,pending});
 }));
+app.delete('/api/users/:id',auth,need('supervisor'),wrap(async(req,res)=>{
+  if(!(await db.q("SELECT 1 FROM users WHERE id=$1 AND role IN ('teacher','student')",[req.params.id])).length)return res.status(404).json({error:'لا يمكن حذف هذا الحساب'});
+  await db.q('DELETE FROM messages WHERE sender_id=$1 OR pair_id IN (SELECT id FROM pairs WHERE teacher_id=$1 OR student_id=$1)',[req.params.id]);
+  await db.q('DELETE FROM users WHERE id=$1',[req.params.id]);res.json({ok:true});
+}));
 app.post('/api/pairs',auth,need('supervisor'),wrap(async(req,res)=>{
   const {teacher_id,student_id}=req.body||{};
   const t=await db.q("SELECT 1 FROM users WHERE id=$1 AND role='teacher'",[teacher_id]),s=await db.q("SELECT 1 FROM users WHERE id=$1 AND role='student'",[student_id]);
