@@ -72,6 +72,7 @@ async function hifz(){
   $('#hb').onclick=async()=>{try{await api('hifz',{body:{surah:$('#hs').value,from_ayah:+$('#hf').value,to_ayah:+$('#ht').value}});hifz()}catch(e){$('#he').textContent=e.message}};
   box.querySelectorAll('.hd').forEach(a=>a.onclick=async()=>{await api('hifz/'+a.dataset.id,{method:'DELETE'});hifz()});
 }
+let mr,rt;const recs={};
 async function work(pid,into){
   const sur=await surList(),as=(await api('assignments')).filter(a=>!pid||a.pair_id==pid),box=into||$('#box');
   let form='';
@@ -79,13 +80,23 @@ async function work(pid,into){
   const st={new:'جديد',submitted:'بانتظار المراجعة',reviewed:'تمت المراجعة'};
   box.innerHTML=form+(as.map(a=>`<div class="card"><div class="row" style="justify-content:space-between"><b>${a.kind}: ${esc(sur[a.surah-1][0])} ${a.from_ayah}–${a.to_ayah}</b><span class="tag">${st[a.status]}</span></div>
    <small>${me.role==='student'?'المعلم: '+esc(a.teacher):me.role==='teacher'?'الطالب: '+esc(a.student):esc(a.teacher)+' ⇄ '+esc(a.student)}${a.due?' · موعد: '+String(a.due).slice(0,10):''}</small>
-   ${a.note?`<p>${esc(a.note)}</p>`:''}${a.student_note?`<p><small>الطالب:</small> ${esc(a.student_note)}</p>`:''}
+   ${a.note?`<p>${esc(a.note)}</p>`:''}${a.student_note?`<p><small>الطالب:</small> ${esc(a.student_note)}</p>`:''}${a.has_audio?`<p><button class="p pa" data-id="${a.id}" style="margin:0">▶ استمع للتلاوة</button></p>`:''}
    ${a.status==='reviewed'?`<p><b style="color:${gradeCls[a.grade]}">${esc(a.grade)}</b> ${esc(a.feedback)}</p>`:''}
-   ${me.role==='student'&&a.status!=='reviewed'?`<input class="sn" data-id="${a.id}" placeholder="ملاحظة للمعلم (اختياري)"><button class="p sb" data-id="${a.id}">${a.status==='new'?'سمّعت الواجب':'إعادة التسليم'}</button>`:''}
+   ${me.role==='student'&&a.status!=='reviewed'?`<input class="sn" data-id="${a.id}" placeholder="ملاحظة للمعلم (اختياري)"><button class="p rc" data-id="${a.id}" style="background:#fff;color:#0b3d2e;border:1px solid #0b3d2e">🎙 سجّل تلاوتك</button><small class="rs" data-id="${a.id}"></small><button class="p sb" data-id="${a.id}">${a.status==='new'?'سمّعت الواجب':'إعادة التسليم'}</button>`:''}
    ${me.role==='teacher'&&a.status==='submitted'?`<select class="rg" data-id="${a.id}"><option>ممتاز</option><option>جيد</option><option>يحتاج مراجعة</option></select><input class="rf" data-id="${a.id}" placeholder="تعليق"><button class="p rb" data-id="${a.id}">حفظ المراجعة</button>`:''}</div>`).join('')||'<div class="card">لا توجد واجبات.</div>');
   if($('#wb'))$('#wb').onclick=async()=>{try{await api('assignments',{body:{pair_id:+$('#wp').value,kind:$('#wk').value,surah:$('#ws').value,from_ayah:+$('#wf').value,to_ayah:+$('#wt').value,due:$('#wd').value,note:$('#wn').value}});work(pid,into)}catch(e){$('#we').textContent=e.message}};
   const q=(c,id)=>box.querySelector(`.${c}[data-id="${id}"]`);
-  box.querySelectorAll('.sb').forEach(b=>b.onclick=async()=>{await api(`assignments/${b.dataset.id}/submit`,{body:{note:q('sn',b.dataset.id).value}});work(pid,into)});
+  box.querySelectorAll('.pa').forEach(b=>b.onclick=async()=>{try{const j=await api(`assignments/${b.dataset.id}/audio`);b.insertAdjacentHTML('afterend',`<audio controls autoplay src="${j.audio}" style="width:100%;margin-top:8px"></audio>`);b.remove()}catch(e){alert(e.message)}});
+  box.querySelectorAll('.rc').forEach(b=>b.onclick=async()=>{
+    const id=b.dataset.id,st=q('rs',id);
+    if(mr&&mr.state==='recording'){mr.stop();return}
+    try{const stream=await navigator.mediaDevices.getUserMedia({audio:true});const ch=[];mr=new MediaRecorder(stream,{audioBitsPerSecond:24000});
+      mr.ondataavailable=e=>ch.push(e.data);
+      mr.onstop=()=>{stream.getTracks().forEach(t=>t.stop());clearTimeout(rt);const bl=new Blob(ch,{type:mr.mimeType});const fr=new FileReader();fr.onload=()=>{if(fr.result.length>650000){st.textContent='التسجيل طويل، سجّل أقل من دقيقتين';return}recs[id]=fr.result;st.innerHTML=`✅ تم التسجيل، اضغط «سمّعت الواجب» للإرسال<br><audio controls src="${fr.result}" style="width:100%"></audio>`;b.textContent='🎙 أعد التسجيل'};fr.readAsDataURL(bl)};
+      mr.start();b.textContent='⏹ إيقاف التسجيل';st.textContent='جارٍ التسجيل...';rt=setTimeout(()=>mr.state==='recording'&&mr.stop(),110000);
+    }catch(e){st.textContent='لا يمكن الوصول للميكروفون: اسمح به من المتصفح'}
+  });
+  box.querySelectorAll('.sb').forEach(b=>b.onclick=async()=>{await api(`assignments/${b.dataset.id}/submit`,{body:{note:q('sn',b.dataset.id).value,audio:recs[b.dataset.id]||undefined}});delete recs[b.dataset.id];work(pid,into)});
   box.querySelectorAll('.rb').forEach(b=>b.onclick=async()=>{try{await api(`assignments/${b.dataset.id}/review`,{body:{grade:q('rg',b.dataset.id).value,feedback:q('rf',b.dataset.id).value}});work(pid,into)}catch(e){alert(e.message)}});
 }
 async function course(id){
