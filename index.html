@@ -37,20 +37,22 @@ $('#out').onclick=()=>logout();
 async function authView(mode='login'){
   let setup=false;try{setup=(await (await fetch('/api/setup')).json()).open}catch{}
   app.innerHTML=`<div class="card hero"><h2>تعلّم القرآن مع معلم يتابعك</h2><p>حلقات، متابعة، ومحادثة مباشرة مع معلمك</p></div>
-  <div class="card"><div id="f">${mode!=='login'?'<input id="n" placeholder="الاسم">':''}${mode==='claim'?'<input id="cc" placeholder="رمز الإعداد">':''}<input id="e" type="email" placeholder="البريد الإلكتروني"><input id="p" type="password" placeholder="${mode==='login'?'كلمة المرور':'كلمة مرور جديدة (٨ أحرف على الأقل)'}">
-  <div class="err" id="er"></div><button class="p" id="go">${mode==='reg'?'إنشاء حساب طالب':mode==='claim'?'إنشاء حساب المشرف':'دخول'}</button></div>
-  <p style="text-align:center"><a class="l" id="sw">${mode==='login'?'حساب جديد (طالب)':'عندي حساب'}</a></p>${setup&&mode!=='claim'?'<p style="text-align:center"><a class="l" id="cl">إعداد حساب المشرف (أول مرة)</a></p>':''}</div>`;
+  <div class="card"><div id="f">${mode!=='login'?'<input id="n" placeholder="الاسم">':''}${mode==='treg'?'<div class="notice">تسجيل المعلمين يحتاج موافقة مشرف المنصة قبل أول دخول.</div>':''}${mode==='claim'?'<input id="cc" placeholder="رمز الإعداد">':''}<input id="e" type="email" placeholder="البريد الإلكتروني"><input id="p" type="password" placeholder="${mode==='login'?'كلمة المرور':'كلمة مرور جديدة (٨ أحرف على الأقل)'}">
+  <div class="err" id="er"></div><button class="p" id="go">${mode==='reg'?'إنشاء حساب طالب':mode==='treg'?'إرسال طلب التسجيل كمعلم':mode==='claim'?'إنشاء حساب المشرف':'دخول'}</button></div>
+  <p style="text-align:center"><a class="l" id="sw">${mode==='login'?'حساب جديد (طالب)':'عندي حساب'}</a></p>${mode==='login'?'<p style="text-align:center"><a class="l" id="tr" style="font-weight:700">تسجيل المعلم</a></p>':''}${setup&&mode!=='claim'?'<p style="text-align:center"><a class="l" id="cl">إعداد حساب المشرف (أول مرة)</a></p>':''}</div>`;
+  if($('#tr'))$('#tr').onclick=()=>authView('treg');
   if($('#cl'))$('#cl').onclick=()=>authView('claim');
   $('#sw').onclick=()=>authView(mode==='login'?'reg':'login');
-  $('#go').onclick=async()=>{try{const j=await api(mode==='reg'?'register':mode==='claim'?'claim':'login',{body:{code:$('#cc')?.value,name:$('#n')?.value,email:$('#e').value,password:$('#p').value}});tok=j.token;localStorage.t=tok;me=j.user;home()}catch(e){$('#er').textContent=e.message}}
+  $('#go').onclick=async()=>{try{const j=await api(mode==='reg'?'register':mode==='treg'?'register-teacher':mode==='claim'?'claim':'login',{body:{code:$('#cc')?.value,name:$('#n')?.value,email:$('#e').value,password:$('#p').value}});if(j.pending){$('#f').innerHTML='<div class="notice">✅ تم استلام طلبك. سيراجعه مشرف المنصة، وتقدر تدخل بعد الموافقة.</div>';return}tok=j.token;localStorage.t=tok;me=j.user;home()}catch(e){$('#er').textContent=e.message}}
 }
 let tab=localStorage.tab||'chats';
 function home(){
+  if(me.role==='supervisor'&&!sessionStorage.s){sessionStorage.s=1;tab='dash'}
   clearInterval(poll);$('#out').hidden=false;
   app.innerHTML=`<div class="card"><b>${esc(me.name)}</b> <span class="tag">${roleAr[me.role]}</span></div><div id="box"></div>
-  <nav class="tabs"><a data-t="courses">الدروس</a><a data-t="work">الواجبات</a>${me.role==='student'?'<a data-t="hifz">الحفظ</a>':''}<a data-t="chats">${me.role==='teacher'?'طلابي':me.role==='student'?'معلمي':'المحادثات'}</a><a data-t="acct">الحساب</a></nav>`;
+  <nav class="tabs">${me.role==='supervisor'?'<a data-t="dash">اللوحة</a>':''}<a data-t="courses">الدروس</a><a data-t="work">الواجبات</a>${me.role==='student'?'<a data-t="hifz">الحفظ</a>':''}<a data-t="chats">${me.role==='teacher'?'طلابي':me.role==='student'?'معلمي':'المحادثات'}</a><a data-t="acct">الحساب</a></nav>`;
   document.querySelectorAll('.tabs a').forEach(a=>{if(a.dataset.t===tab)a.classList.add('on');a.onclick=()=>{tab=a.dataset.t;localStorage.tab=tab;home()}});
-  if(tab==='courses')courses();else if(tab==='chats')chats();else if(tab==='work')work();else if(tab==='hifz'&&me.role==='student')hifz();else{if(me.role==='supervisor')admin();pwCard()}
+  if(tab==='dash'&&me.role==='supervisor')dash();else if(tab==='courses')courses();else if(tab==='chats')chats();else if(tab==='work')work();else if(tab==='hifz'&&me.role==='student')hifz();else{if(me.role==='supervisor')admin();pwCard()}
 }
 const ytId=u=>{const m=String(u).match(/(?:youtu\.be\/|v=|embed\/|shorts\/)([\w-]{11})/);return m&&m[1]};
 function player(u){
@@ -139,9 +141,21 @@ function pwCard(){
   const d=document.createElement('div');d.className='card';d.innerHTML=`<b>تغيير كلمة المرور</b><input id="pc" type="password" placeholder="كلمة المرور الحالية"><input id="pn" type="password" placeholder="كلمة المرور الجديدة (٨ أحرف على الأقل)"><div class="err" id="pe"></div><button class="p" id="pb2">تغيير</button>`;
   $('#box').appendChild(d);$('#pb2').onclick=async()=>{try{await api('password',{body:{current:$('#pc').value,password:$('#pn').value}});$('#pe').style.color='#145c44';$('#pe').textContent='تم تغيير كلمة المرور ✓';$('#pc').value=$('#pn').value=''}catch(e){$('#pe').style.color='#b3261e';$('#pe').textContent=e.message}}
 }
+const ago=t=>{if(!t)return 'لم يبدأ بعد';const m=Math.round((Date.now()-new Date(t))/60000);return m<2?'الآن':m<60?'قبل '+m+' د':m<1440?'قبل '+Math.round(m/60)+' س':'قبل '+Math.round(m/1440)+' يوم'};
+async function dash(){
+  const o=await api('overview'),t=o.totals,box=$('#box');
+  const stat=(n,l)=>`<div style="flex:1;min-width:30%;text-align:center;background:#fff;border-radius:12px;padding:10px 4px;box-shadow:0 1px 4px #0001"><div style="font-size:24px;font-weight:700;color:var(--green,#0b3d2e)">${n}</div><small>${l}</small></div>`;
+  box.innerHTML=`<div class="card"><b>لوحة المالك</b><div class="row" style="flex-wrap:wrap;gap:8px;margin-top:10px">${stat(t.teachers,'معلمون')}${stat(t.students,'طلاب')}${stat(t.courses,'دورات')}${stat(t.messages7,'رسائل (٧ أيام)')}${stat(t.toReview,'واجبات بانتظار المراجعة')}${stat(t.certs,'شهادات')}</div></div>
+  ${o.pending.length?`<div class="card"><b>طلبات تسجيل معلمين (${o.pending.length})</b>${o.pending.map(p=>`<div class="item" style="display:block"><b>${esc(p.name)}</b><br><small>${esc(p.email)}</small><div class="row" style="margin-top:6px"><button class="p ap" data-id="${p.id}" style="margin:0">قبول</button><button class="p rj" data-id="${p.id}" style="margin:0;background:#b3261e">رفض</button></div></div>`).join('')}</div>`:''}
+  <div class="card"><b>المعلمون</b>${o.teachers.map(x=>`<div class="item" style="display:block"><b>${esc(x.name)}</b> <small>· آخر نشاط: ${ago(x.last_active)}</small><br><small>${x.students} طلاب · ${x.courses} دورات · ${x.assigned} واجبات (${x.to_review} للمراجعة) · ${x.msgs7} رسائل/أسبوع</small></div>`).join('')||'<p>لا يوجد معلمون.</p>'}</div>
+  <div class="card"><b>الطلاب</b>${o.students.map(x=>`<div class="item" style="display:block"><b>${esc(x.name)}</b> <small>· آخر نشاط: ${ago(x.last_active)}</small><br><small>المعلم: ${esc(x.teacher||'غير مربوط')} · ${x.lessons_done} دروس · ${x.ayahs} آية محفوظة · ${x.reviewed} واجبات مصححة · ${x.certs} شهادات</small></div>`).join('')||'<p>لا يوجد طلاب.</p>'}</div>
+  <div class="card"><b>آخر الرسائل</b>${o.recent.map(m=>`<div class="item" style="display:block"><small>${esc(m.teacher)} ⇄ ${esc(m.student)} · ${ago(m.created_at)}</small><br>${esc(m.sender)}: ${esc(m.body)}</div>`).join('')||'<p>لا توجد رسائل.</p>'}</div>`;
+  box.querySelectorAll('.ap').forEach(b=>b.onclick=async()=>{await api(`users/${b.dataset.id}/approve`,{body:{}});dash()});
+  box.querySelectorAll('.rj').forEach(b=>b.onclick=async()=>{if(confirm('رفض الطلب وحذفه؟')){await api(`users/${b.dataset.id}/reject`,{body:{}});dash()}});
+}
 async function admin(){
   const [us]=[await api('users')];
-  const T=us.filter(u=>u.role==='teacher'),S=us.filter(u=>u.role==='student');
+  const T=us.filter(u=>u.role==='teacher'&&u.active),S=us.filter(u=>u.role==='student'&&u.active);
   const opt=a=>a.map(u=>`<option value="${u.id}">${esc(u.name)}</option>`).join('');
   const d=document.createElement('div');d.className='card';d.innerHTML=`<b>إدارة الحسابات</b>
   <input id="an" placeholder="اسم المعلم / المشرف"><input id="ae" placeholder="البريد"><input id="ap" type="password" placeholder="كلمة المرور"><select id="ar"><option value="teacher">معلم</option><option value="supervisor">مشرف</option></select>
