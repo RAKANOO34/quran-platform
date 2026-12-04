@@ -79,6 +79,48 @@ app.post('/api/chats/:id/messages',auth,need('teacher','student'),wrap(async(req
   if(!await allowed(req.user,req.params.id))return res.status(403).json({error:'غير مسموح'});
   res.json((await db.q('INSERT INTO messages(pair_id,sender_id,body) VALUES($1,$2,$3) RETURNING id',[req.params.id,req.user.id,b]))[0]);
 }));
+
+// courses & lessons
+const canEdit=async(u,cid)=>{const r=await db.q('SELECT teacher_id FROM courses WHERE id=$1',[cid]);return r.length&&(u.role==='supervisor'||r[0].teacher_id===u.id)};
+app.get('/api/courses',auth,wrap(async(req,res)=>{
+  const mine=req.user.role==='student';
+  res.json(await db.q(`SELECT c.id,c.title,c.description,c.published,u.name teacher,
+    (SELECT count(*) FROM lessons l WHERE l.course_id=c.id)::int lessons,
+    (SELECT count(*) FROM progress p JOIN lessons l ON l.id=p.lesson_id WHERE l.course_id=c.id AND p.user_id=$1)::int done
+    FROM courses c JOIN users u ON u.id=c.teacher_id WHERE ($2::boolean=false OR c.published) ORDER BY c.id DESC`,[req.user.id,mine]));
+}));
+app.post('/api/courses',auth,need('teacher','supervisor'),wrap(async(req,res)=>{
+  const {title,description}=req.body||{};
+  if(!title||!String(title).trim())return res.status(400).json({error:'اكتب عنوان الدورة'});
+  res.json((await db.q('INSERT INTO courses(title,description,teacher_id) VALUES($1,$2,$3) RETURNING id',[String(title).trim().slice(0,150),String(description||'').slice(0,1000),req.user.id]))[0]);
+}));
+app.get('/api/courses/:id',auth,wrap(async(req,res)=>{
+  const c=(await db.q('SELECT c.id,c.title,c.description,c.published,c.teacher_id,u.name teacher FROM courses c JOIN users u ON u.id=c.teacher_id WHERE c.id=$1',[req.params.id]))[0];
+  if(!c||(req.user.role==='student'&&!c.published))return res.status(404).json({error:'غير موجود'});
+  c.can_edit=await canEdit(req.user,c.id)?true:false;
+  c.lessons=await db.q('SELECT l.id,l.title,l.video_url,l.body,l.position,(p.user_id IS NOT NULL) done FROM lessons l LEFT JOIN progress p ON p.lesson_id=l.id AND p.user_id=$2 WHERE l.course_id=$1 ORDER BY l.position,l.id',[c.id,req.user.id]);
+  res.json(c);
+}));
+app.post('/api/courses/:id/lessons',auth,need('teacher','supervisor'),wrap(async(req,res)=>{
+  if(!await canEdit(req.user,req.params.id))return res.status(403).json({error:'غير مسموح'});
+  const {title,video_url,body}=req.body||{};
+  if(!title||!String(title).trim())return res.status(400).json({error:'اكتب عنوان الدرس'});
+  const v=String(video_url||'').trim();
+  if(v&&!/^https:\/\//i.test(v))return res.status(400).json({error:'رابط الفيديو يجب أن يبدأ بـ https://'});
+  const pos=(await db.q('SELECT COALESCE(max(position),0)+1 n FROM lessons WHERE course_id=$1',[req.params.id]))[0].n;
+  res.json((await db.q('INSERT INTO lessons(course_id,title,video_url,body,position) VALUES($1,$2,$3,$4,$5) RETURNING id',[req.params.id,String(title).trim().slice(0,150),v.slice(0,500),String(body||'').slice(0,5000),pos]))[0]);
+}));
+app.post('/api/courses/:id/publish',auth,need('teacher','supervisor'),wrap(async(req,res)=>{
+  if(!await canEdit(req.user,req.params.id))return res.status(403).json({error:'غير مسموح'});
+  const p=!!(req.body||{}).published;
+  if(p&&!(await db.q('SELECT 1 FROM lessons WHERE course_id=$1',[req.params.id])).length)return res.status(400).json({error:'أضف درسًا واحدًا على الأقل قبل النشر'});
+  await db.q('UPDATE courses SET published=$1 WHERE id=$2',[p,req.params.id]);res.json({ok:true,published:p});
+}));
+app.post('/api/lessons/:id/complete',auth,need('student'),wrap(async(req,res)=>{
+  const l=await db.q('SELECT 1 FROM lessons l JOIN courses c ON c.id=l.course_id WHERE l.id=$1 AND c.published',[req.params.id]);
+  if(!l.length)return res.status(404).json({error:'غير موجود'});
+  await db.q('INSERT INTO progress(user_id,lesson_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[req.user.id,req.params.id]);res.json({ok:true});
+}));
 const ready=(async()=>{
   await db.init();
   await db.q('ALTER TABLE users ADD COLUMN IF NOT EXISTS claimed BOOLEAN DEFAULT FALSE');
