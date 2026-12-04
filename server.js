@@ -151,7 +151,7 @@ app.post('/api/pairs',auth,need('supervisor'),wrap(async(req,res)=>{
 // chat
 const pairsFor=async u=>u.role==='supervisor'
   ?db.q('SELECT p.id,t.name teacher,s.name student FROM pairs p JOIN users t ON t.id=p.teacher_id JOIN users s ON s.id=p.student_id ORDER BY p.id')
-  :db.q(`SELECT p.id,t.name teacher,s.name student FROM pairs p JOIN users t ON t.id=p.teacher_id JOIN users s ON s.id=p.student_id WHERE p.${u.role==='teacher'?'teacher_id':'student_id'}=$1 ORDER BY p.id`,[u.id]);
+  :db.q(`SELECT p.id,p.room,t.name teacher,s.name student FROM pairs p JOIN users t ON t.id=p.teacher_id JOIN users s ON s.id=p.student_id WHERE p.${u.role==='teacher'?'teacher_id':'student_id'}=$1 ORDER BY p.id`,[u.id]);
 app.get('/api/chats',auth,wrap(async(req,res)=>res.json(await pairsFor(req.user))));
 const allowed=async(u,pid)=>(await pairsFor(u)).some(p=>p.id==pid);
 app.get('/api/chats/:id/messages',auth,wrap(async(req,res)=>{
