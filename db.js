@@ -16,6 +16,8 @@ async function init(){
   await q(`CREATE TABLE IF NOT EXISTS courses(id SERIAL PRIMARY KEY,title TEXT NOT NULL,description TEXT DEFAULT '',teacher_id INT REFERENCES users(id) ON DELETE CASCADE,published BOOLEAN DEFAULT FALSE,created_at TIMESTAMPTZ DEFAULT now())`);
   await q(`CREATE TABLE IF NOT EXISTS lessons(id SERIAL PRIMARY KEY,course_id INT REFERENCES courses(id) ON DELETE CASCADE,title TEXT NOT NULL,video_url TEXT DEFAULT '',body TEXT DEFAULT '',position INT DEFAULT 0,created_at TIMESTAMPTZ DEFAULT now())`);
   await q(`CREATE TABLE IF NOT EXISTS progress(user_id INT REFERENCES users(id) ON DELETE CASCADE,lesson_id INT REFERENCES lessons(id) ON DELETE CASCADE,done_at TIMESTAMPTZ DEFAULT now(),PRIMARY KEY(user_id,lesson_id))`);
+  await q(`CREATE TABLE IF NOT EXISTS hifz(id SERIAL PRIMARY KEY,user_id INT REFERENCES users(id) ON DELETE CASCADE,surah INT NOT NULL,from_ayah INT NOT NULL,to_ayah INT NOT NULL,created_at TIMESTAMPTZ DEFAULT now())`);
+  await q(`CREATE TABLE IF NOT EXISTS assignments(id SERIAL PRIMARY KEY,pair_id INT REFERENCES pairs(id) ON DELETE CASCADE,surah INT NOT NULL,from_ayah INT NOT NULL,to_ayah INT NOT NULL,kind TEXT DEFAULT 'حفظ',note TEXT DEFAULT '',due DATE,status TEXT DEFAULT 'new',student_note TEXT DEFAULT '',feedback TEXT DEFAULT '',grade TEXT DEFAULT '',created_at TIMESTAMPTZ DEFAULT now())`);
 }
 const q=(t,p=[])=>impl(t,p);
 module.exports={init,q};
