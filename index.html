@@ -37,13 +37,14 @@ $('#out').onclick=()=>logout();
 async function authView(mode='login'){
   let setup=false;try{setup=(await (await fetch('/api/setup')).json()).open}catch{}
   app.innerHTML=`<div class="card hero"><h2>تعلّم القرآن مع معلم يتابعك</h2><p>حلقات، متابعة، ومحادثة مباشرة مع معلمك</p></div>
-  <div class="card"><div id="f">${mode!=='login'?'<input id="n" placeholder="الاسم">':''}${mode==='treg'?'<div class="notice">تسجيل المعلمين يحتاج موافقة مشرف المنصة قبل أول دخول.</div>':''}${mode==='claim'?'<input id="cc" placeholder="رمز الإعداد">':''}<input id="e" type="email" placeholder="البريد الإلكتروني"><input id="p" type="password" placeholder="${mode==='login'?'كلمة المرور':'كلمة مرور جديدة (٨ أحرف على الأقل)'}">
-  <div class="err" id="er"></div><button class="p" id="go">${mode==='reg'?'إنشاء حساب طالب':mode==='treg'?'إرسال طلب التسجيل كمعلم':mode==='claim'?'إنشاء حساب المشرف':'دخول'}</button></div>
-  <p style="text-align:center"><a class="l" id="sw">${mode==='login'?'حساب جديد (طالب)':'عندي حساب'}</a></p>${mode==='login'?'<p style="text-align:center"><a class="l" id="tr" style="font-weight:700">تسجيل المعلم</a></p>':''}${setup&&mode!=='claim'?'<p style="text-align:center"><a class="l" id="cl">إعداد حساب المشرف (أول مرة)</a></p>':''}</div>`;
+  <div class="card"><div id="f">${mode!=='login'&&mode!=='reset'?'<input id="n" placeholder="الاسم">':''}${mode==='treg'?'<div class="notice">تسجيل المعلمين يحتاج موافقة مشرف المنصة قبل أول دخول.</div>':''}${mode==='claim'?'<input id="cc" placeholder="رمز الإعداد">':''}${mode==='reset'?'<input id="cc" placeholder="رمز الاستعادة">':''}<input id="e" type="email" placeholder="البريد الإلكتروني"><input id="p" type="password" placeholder="${mode==='login'?'كلمة المرور':'كلمة مرور جديدة (٨ أحرف على الأقل)'}">
+  <div class="err" id="er"></div><button class="p" id="go">${mode==='reg'?'إنشاء حساب طالب':mode==='treg'?'إرسال طلب التسجيل كمعلم':mode==='reset'?'تعيين كلمة مرور جديدة':mode==='claim'?'إنشاء حساب المشرف':'دخول'}</button></div>
+  <p style="text-align:center"><a class="l" id="sw">${mode==='login'?'حساب جديد (طالب)':'عندي حساب'}</a></p>${mode==='login'?'<p style="text-align:center"><a class="l" id="fp" style="font-size:13px">نسيت كلمة المرور؟ (لدي رمز استعادة)</a></p><p style="text-align:center"><a class="l" id="tr" style="font-weight:700">تسجيل المعلم</a></p>':''}${setup&&mode!=='claim'?'<p style="text-align:center"><a class="l" id="cl">إعداد حساب المشرف (أول مرة)</a></p>':''}</div>`;
+  if($('#fp'))$('#fp').onclick=()=>authView('reset');
   if($('#tr'))$('#tr').onclick=()=>authView('treg');
   if($('#cl'))$('#cl').onclick=()=>authView('claim');
   $('#sw').onclick=()=>authView(mode==='login'?'reg':'login');
-  $('#go').onclick=async()=>{try{const j=await api(mode==='reg'?'register':mode==='treg'?'register-teacher':mode==='claim'?'claim':'login',{body:{code:$('#cc')?.value,name:$('#n')?.value,email:$('#e').value,password:$('#p').value}});if(j.pending){$('#f').innerHTML='<div class="notice">✅ تم استلام طلبك. سيراجعه مشرف المنصة، وتقدر تدخل بعد الموافقة.</div>';return}tok=j.token;localStorage.t=tok;me=j.user;home()}catch(e){$('#er').textContent=e.message}}
+  $('#go').onclick=async()=>{try{const j=await api(mode==='reg'?'register':mode==='treg'?'register-teacher':mode==='reset'?'reset':mode==='claim'?'claim':'login',{body:{code:$('#cc')?.value,name:$('#n')?.value,email:$('#e').value,password:$('#p').value}});if(j.pending){$('#f').innerHTML='<div class="notice">✅ تم استلام طلبك. سيراجعه مشرف المنصة، وتقدر تدخل بعد الموافقة.</div>';return}tok=j.token;localStorage.t=tok;me=j.user;home()}catch(e){$('#er').textContent=e.message}}
 }
 let tab=localStorage.tab||'chats';
 function home(){
