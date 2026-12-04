@@ -169,6 +169,61 @@ app.post('/api/assignments/:id/review',auth,need('teacher'),wrap(async(req,res)=
   if(grade!=='يحتاج مراجعة'&&r[0].kind==='حفظ')await db.q('INSERT INTO hifz(user_id,surah,from_ayah,to_ayah) VALUES($1,$2,$3,$4)',[r[0].student_id,r[0].surah,r[0].from_ayah,r[0].to_ayah]);
   res.json({ok:true});
 }));
+
+// quizzes & certificates
+const PASS=70;
+app.post('/api/courses/:id/questions',auth,need('teacher','supervisor'),wrap(async(req,res)=>{
+  if(!await canEdit(req.user,req.params.id))return res.status(403).json({error:'غير مسموح'});
+  const b=req.body||{},opts=(Array.isArray(b.options)?b.options:[]).map(o=>String(o).trim()).filter(Boolean).slice(0,5);
+  if(!b.q||!String(b.q).trim()||opts.length<2||!Number.isInteger(b.correct)||b.correct<0||b.correct>=opts.length)return res.status(400).json({error:'اكتب السؤال وخيارين على الأقل وحدد الإجابة الصحيحة'});
+  const pos=(await db.q('SELECT COALESCE(max(position),0)+1 n FROM quiz_questions WHERE course_id=$1',[req.params.id]))[0].n;
+  res.json((await db.q('INSERT INTO quiz_questions(course_id,q,options,correct,explain,position) VALUES($1,$2,$3,$4,$5,$6) RETURNING id',[req.params.id,String(b.q).trim().slice(0,500),JSON.stringify(opts),b.correct,String(b.explain||'').slice(0,500),pos]))[0]);
+}));
+app.get('/api/courses/:id/quiz',auth,wrap(async(req,res)=>{
+  const c=(await db.q('SELECT published FROM courses WHERE id=$1',[req.params.id]))[0];
+  if(!c||(req.user.role==='student'&&!c.published))return res.status(404).json({error:'غير موجود'});
+  const edit=await canEdit(req.user,req.params.id);
+  const qs=(await db.q('SELECT id,q,options,correct,explain FROM quiz_questions WHERE course_id=$1 ORDER BY position,id',[req.params.id])).map(r=>({id:r.id,q:r.q,options:JSON.parse(r.options),...(edit?{correct:r.correct,explain:r.explain}:{})}));
+  const best=(await db.q('SELECT max(round(100.0*score/total))::int b FROM quiz_attempts WHERE user_id=$1 AND course_id=$2',[req.user.id,req.params.id]))[0].b;
+  res.json({questions:qs,best,pass:PASS});
+}));
+app.post('/api/courses/:id/quiz',auth,need('student'),wrap(async(req,res)=>{
+  const c=(await db.q('SELECT published FROM courses WHERE id=$1',[req.params.id]))[0];
+  if(!c||!c.published)return res.status(404).json({error:'غير موجود'});
+  const qs=await db.q('SELECT id,options,correct,explain FROM quiz_questions WHERE course_id=$1 ORDER BY position,id',[req.params.id]);
+  if(!qs.length)return res.status(400).json({error:'لا يوجد اختبار'});
+  const ans=(req.body||{}).answers||{};let score=0;
+  const results=qs.map(r=>{const a=Number.isInteger(ans[r.id])?ans[r.id]:-1,ok=a===r.correct;if(ok)score++;return {id:r.id,chosen:a,correct:r.correct,ok,explain:r.explain}});
+  await db.q('INSERT INTO quiz_attempts(user_id,course_id,score,total) VALUES($1,$2,$3,$4)',[req.user.id,req.params.id,score,qs.length]);
+  const pct=Math.round(100*score/qs.length);
+  res.json({score,total:qs.length,pct,passed:pct>=PASS,results});
+}));
+const eligibility=async(uid,cid)=>{
+  const L=(await db.q('SELECT count(*)::int n FROM lessons WHERE course_id=$1',[cid]))[0].n;
+  const D=(await db.q('SELECT count(*)::int n FROM progress p JOIN lessons l ON l.id=p.lesson_id WHERE l.course_id=$1 AND p.user_id=$2',[cid,uid]))[0].n;
+  const Q=(await db.q('SELECT count(*)::int n FROM quiz_questions WHERE course_id=$1',[cid]))[0].n;
+  const best=(await db.q('SELECT max(round(100.0*score/total))::int b FROM quiz_attempts WHERE user_id=$1 AND course_id=$2',[uid,cid]))[0].b;
+  const cert=(await db.q('SELECT code FROM certificates WHERE user_id=$1 AND course_id=$2',[uid,cid]))[0];
+  return {lessons:L,done:D,has_quiz:Q>0,best,pass:PASS,eligible:L>0&&D>=L&&(Q===0||(best!==null&&best>=PASS)),code:cert&&cert.code};
+};
+app.get('/api/courses/:id/certificate',auth,need('student'),wrap(async(req,res)=>res.json(await eligibility(req.user.id,req.params.id))));
+app.post('/api/courses/:id/certificate',auth,need('student'),wrap(async(req,res)=>{
+  const e=await eligibility(req.user.id,req.params.id);
+  if(e.code)return res.json({code:e.code});
+  if(!e.eligible)return res.status(400).json({error:'أكمل كل الدروس واجتز الاختبار أولًا'});
+  const code=crypto.randomBytes(7).toString('hex').toUpperCase();
+  await db.q('INSERT INTO certificates(code,user_id,course_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[code,req.user.id,req.params.id]);
+  res.json({code:(await db.q('SELECT code FROM certificates WHERE user_id=$1 AND course_id=$2',[req.user.id,req.params.id]))[0].code});
+}));
+app.get('/api/certificates',auth,wrap(async(req,res)=>res.json(await db.q('SELECT ce.code,c.title,ce.issued_at FROM certificates ce JOIN courses c ON c.id=ce.course_id WHERE ce.user_id=$1 ORDER BY ce.issued_at DESC',[req.user.id]))));
+const escH=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+app.get('/verify/:code',wrap(async(req,res)=>{
+  const r=(await db.q('SELECT ce.code,ce.issued_at,u.name,c.title,t.name teacher FROM certificates ce JOIN users u ON u.id=ce.user_id JOIN courses c ON c.id=ce.course_id JOIN users t ON t.id=c.teacher_id WHERE ce.code=$1',[String(req.params.code).toUpperCase()]))[0];
+  const head='<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>شهادة</title><link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Cairo:wght@400;600&display=swap" rel="stylesheet"><style>body{margin:0;background:#f6f3ea;font-family:Cairo,sans-serif;color:#1c2b25;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:14px;box-sizing:border-box}.c{background:#fff;border:3px double #c9a24b;outline:8px solid #0b3d2e;outline-offset:-14px;max-width:560px;width:100%;padding:34px 22px;text-align:center;border-radius:6px}h1{font:700 30px Amiri,serif;color:#0b3d2e;margin:6px 0}h2{font:700 32px Amiri,serif;color:#9a7a2a;margin:14px 0}.s{color:#4b6358}.ok{display:inline-block;background:#145c44;color:#fff;border-radius:20px;padding:3px 14px;font-size:13px;margin-top:16px}code{direction:ltr;display:block;margin-top:10px;color:#6b7c73}@media print{.np{display:none}}</style></head><body>';
+  if(!r)return res.status(404).type('html').send(head+'<div class="c"><h1>شهادة غير موجودة</h1><p class="s">تحقق من الرمز وأعد المحاولة.</p></div></body></html>');
+  const dt=new Date(r.issued_at).toLocaleDateString('ar-EG',{year:'numeric',month:'long',day:'numeric',timeZone:'Africa/Cairo'});
+  res.type('html').send(head+`<div class="c"><div class="s">﷽</div><h1>شهادة إتمام</h1><p class="s">تشهد منصة القرآن بأن</p><h2>${escH(r.name)}</h2><p class="s">أتم بنجاح دورة</p><h1>${escH(r.title)}</h1><p class="s">على يد ${escH(r.teacher)}<br>${dt}</p><span class="ok">✓ شهادة موثّقة</span><code>${escH(r.code)}</code><p class="np"><a href="#" onclick="print();return false" style="color:#145c44">طباعة</a></p></div></body></html>`);
+}));
 const ready=(async()=>{
   await db.init();
   await db.q('ALTER TABLE users ADD COLUMN IF NOT EXISTS claimed BOOLEAN DEFAULT FALSE');
