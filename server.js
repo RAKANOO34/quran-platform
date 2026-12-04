@@ -55,6 +55,19 @@ app.post('/api/claim',wrap(async(req,res)=>{
   await db.q('UPDATE setup_codes SET used=true');
   res.json({token:await login(u.id),user:u});
 }));
+const resetTbl=()=>db.q('CREATE TABLE IF NOT EXISTS reset_codes(code_hash TEXT PRIMARY KEY,user_id INT,expires_at TIMESTAMPTZ NOT NULL,used BOOLEAN DEFAULT FALSE)');
+app.post('/api/reset',wrap(async(req,res)=>{
+  await resetTbl();
+  const {email,password,code}=req.body||{};
+  if(!password||password.length<8)return res.status(400).json({error:'كلمة المرور ٨ أحرف على الأقل'});
+  const h=crypto.createHash('sha256').update(String(code||'').trim()).digest('hex');
+  const u=await db.q("SELECT u.id,u.name,u.email,u.role FROM users u JOIN reset_codes r ON r.user_id=u.id WHERE r.code_hash=$1 AND NOT r.used AND r.expires_at>now() AND u.email=$2",[h,String(email||'').trim().toLowerCase()]);
+  if(!u.length)return res.status(403).json({error:'الرمز غير صحيح أو منتهي'});
+  await db.q('UPDATE users SET pass=$1 WHERE id=$2',[hash(password),u[0].id]);
+  await db.q('UPDATE reset_codes SET used=true WHERE user_id=$1',[u[0].id]);
+  await db.q('DELETE FROM sessions WHERE user_id=$1',[u[0].id]);
+  res.json({token:await login(u[0].id),user:u[0]});
+}));
 app.post('/api/password',auth,wrap(async(req,res)=>{
   const {current,password}=req.body||{};
   if(!password||password.length<8)return res.status(400).json({error:'كلمة المرور الجديدة ٨ أحرف على الأقل'});
