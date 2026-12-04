@@ -1,6 +1,6 @@
 const express=require('express'),crypto=require('crypto'),path=require('path');
 const db=require('./db');
-const app=express();app.use(express.json({limit:'100kb'}));
+const app=express();app.use(express.json({limit:'1mb'}));
 app.get('/',(q,r)=>r.type('html').send(require('fs').readFileSync(path.join(__dirname,'index.html'),'utf8')));
 const hash=(pw,salt=crypto.randomBytes(16).toString('hex'))=>salt+':'+crypto.scryptSync(pw,salt,64).toString('hex');
 const check=(pw,h)=>{const [s,x]=String(h).split(':');if(!x)return false;const y=crypto.scryptSync(pw,s,64).toString('hex');return crypto.timingSafeEqual(Buffer.from(x),Buffer.from(y))};
@@ -194,7 +194,7 @@ app.post('/api/hifz',auth,need('student'),wrap(async(req,res)=>{
 app.delete('/api/hifz/:id',auth,need('student'),wrap(async(req,res)=>{await db.q('DELETE FROM hifz WHERE id=$1 AND user_id=$2',[req.params.id,req.user.id]);res.json({ok:true})}));
 app.get('/api/assignments',auth,wrap(async(req,res)=>{
   const u=req.user,w=u.role==='student'?'p.student_id=$1':u.role==='teacher'?'p.teacher_id=$1':'$1::int IS NOT NULL';
-  res.json(await db.q(`SELECT a.id,a.pair_id,a.surah,a.from_ayah,a.to_ayah,a.kind,a.note,a.due,a.status,a.student_note,a.feedback,a.grade,t.name teacher,s.name student,p.student_id FROM assignments a JOIN pairs p ON p.id=a.pair_id JOIN users t ON t.id=p.teacher_id JOIN users s ON s.id=p.student_id WHERE ${w} ORDER BY a.id DESC`,[u.id]));
+  res.json(await db.q(`SELECT a.id,a.pair_id,a.surah,a.from_ayah,a.to_ayah,a.kind,a.note,a.due,a.status,a.student_note,a.feedback,a.grade,(a.audio IS NOT NULL) has_audio,t.name teacher,s.name student,p.student_id FROM assignments a JOIN pairs p ON p.id=a.pair_id JOIN users t ON t.id=p.teacher_id JOIN users s ON s.id=p.student_id WHERE ${w} ORDER BY a.id DESC`,[u.id]));
 }));
 app.post('/api/assignments',auth,need('teacher'),wrap(async(req,res)=>{
   const b=req.body||{},r=rng(b);if(!r)return res.status(400).json({error:'تحقق من السورة وأرقام الآيات'});
@@ -204,8 +204,16 @@ app.post('/api/assignments',auth,need('teacher'),wrap(async(req,res)=>{
   res.json((await db.q('INSERT INTO assignments(pair_id,surah,from_ayah,to_ayah,kind,note,due) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id',[b.pair_id,...r,kind,String(b.note||'').slice(0,500),due]))[0]);
 }));
 app.post('/api/assignments/:id/submit',auth,need('student'),wrap(async(req,res)=>{
-  const r=await db.q("UPDATE assignments a SET status='submitted',student_note=$2 FROM pairs p WHERE a.id=$1 AND p.id=a.pair_id AND p.student_id=$3 AND a.status<>'reviewed' RETURNING a.id",[req.params.id,String((req.body||{}).note||'').slice(0,500),req.user.id]);
+  let au=(req.body||{}).audio;
+  if(au!==undefined&&au!==null&&au!==''){if(typeof au!=='string'||au.length>700000||!/^data:audio\/(webm|ogg|mp4|mpeg|wav|x-m4a|aac)[;,]/.test(au))return res.status(400).json({error:'التسجيل غير صالح أو طويل'})}else au=null;
+  const r=await db.q("UPDATE assignments a SET status='submitted',student_note=$2,audio=COALESCE($4,a.audio) FROM pairs p WHERE a.id=$1 AND p.id=a.pair_id AND p.student_id=$3 AND a.status<>'reviewed' RETURNING a.id",[req.params.id,String((req.body||{}).note||'').slice(0,500),req.user.id,au]);
   if(!r.length)return res.status(404).json({error:'غير موجود'});res.json({ok:true});
+}));
+app.get('/api/assignments/:id/audio',auth,wrap(async(req,res)=>{
+  const r=await db.q('SELECT a.audio,p.teacher_id,p.student_id FROM assignments a JOIN pairs p ON p.id=a.pair_id WHERE a.id=$1',[req.params.id]);
+  const u=req.user;
+  if(!r.length||!r[0].audio||!(u.role==='supervisor'||r[0].teacher_id===u.id||r[0].student_id===u.id))return res.status(404).json({error:'لا يوجد تسجيل'});
+  res.json({audio:r[0].audio});
 }));
 app.post('/api/assignments/:id/review',auth,need('teacher'),wrap(async(req,res)=>{
   const b=req.body||{},grade=['ممتاز','جيد','يحتاج مراجعة'].includes(b.grade)?b.grade:'';
