@@ -123,6 +123,25 @@ app.delete('/api/users/:id',auth,need('supervisor'),wrap(async(req,res)=>{
   await db.q('DELETE FROM messages WHERE sender_id=$1 OR pair_id IN (SELECT id FROM pairs WHERE teacher_id=$1 OR student_id=$1)',[req.params.id]);
   await db.q('DELETE FROM users WHERE id=$1',[req.params.id]);res.json({ok:true});
 }));
+// support chats: a student/teacher <-> the owner/supervisor
+app.get('/api/support',auth,need('student','teacher'),wrap(async(req,res)=>res.json(await db.q('SELECT m.id,m.sender_id,u.name sender,m.body,m.created_at FROM support_msgs m JOIN users u ON u.id=m.sender_id WHERE m.user_id=$1 ORDER BY m.id',[req.user.id]))));
+app.post('/api/support',auth,need('student','teacher'),wrap(async(req,res)=>{
+  const b=String((req.body||{}).body||'').trim().slice(0,2000);
+  if(!b)return res.status(400).json({error:'اكتب رسالة'});
+  res.json((await db.q('INSERT INTO support_msgs(user_id,sender_id,body) VALUES($1,$1,$2) RETURNING id',[req.user.id,b]))[0]);
+}));
+app.get('/api/support/threads',auth,need('supervisor'),wrap(async(req,res)=>res.json(await db.q(`SELECT u.id user_id,u.name,u.role,count(*)::int n,
+  (SELECT body FROM support_msgs x WHERE x.user_id=u.id ORDER BY x.id DESC LIMIT 1) last_body,
+  (SELECT created_at FROM support_msgs x WHERE x.user_id=u.id ORDER BY x.id DESC LIMIT 1) last_at,
+  (SELECT sender_id=x.user_id FROM support_msgs x WHERE x.user_id=u.id ORDER BY x.id DESC LIMIT 1) waiting
+  FROM support_msgs m JOIN users u ON u.id=m.user_id GROUP BY u.id ORDER BY waiting DESC,last_at DESC`))));
+app.get('/api/support/:uid',auth,need('supervisor'),wrap(async(req,res)=>res.json(await db.q('SELECT m.id,m.sender_id,u.name sender,m.body,m.created_at FROM support_msgs m JOIN users u ON u.id=m.sender_id WHERE m.user_id=$1 ORDER BY m.id',[req.params.uid]))));
+app.post('/api/support/:uid',auth,need('supervisor'),wrap(async(req,res)=>{
+  const b=String((req.body||{}).body||'').trim().slice(0,2000);
+  if(!b)return res.status(400).json({error:'اكتب رسالة'});
+  if(!(await db.q("SELECT 1 FROM users WHERE id=$1 AND role IN ('student','teacher')",[req.params.uid])).length)return res.status(404).json({error:'غير موجود'});
+  res.json((await db.q('INSERT INTO support_msgs(user_id,sender_id,body) VALUES($1,$2,$3) RETURNING id',[req.params.uid,req.user.id,b]))[0]);
+}));
 app.post('/api/pairs',auth,need('supervisor'),wrap(async(req,res)=>{
   const {teacher_id,student_id}=req.body||{};
   const t=await db.q("SELECT 1 FROM users WHERE id=$1 AND role='teacher'",[teacher_id]),s=await db.q("SELECT 1 FROM users WHERE id=$1 AND role='student'",[student_id]);
