@@ -29,13 +29,20 @@ app.post('/api/login',wrap(async(req,res)=>{
 }));
 app.post('/api/logout',auth,wrap(async(req,res)=>{await db.q('DELETE FROM sessions WHERE token=$1',[req.token]);res.json({ok:true})}));
 const open=async()=>(await db.q("SELECT 1 FROM users WHERE role='supervisor' AND pass='UNCLAIMED' AND NOT COALESCE(claimed,false)")).length>0;
+const codeOk=async c=>{
+  await db.q('CREATE TABLE IF NOT EXISTS setup_codes(code_hash TEXT PRIMARY KEY,expires_at TIMESTAMPTZ NOT NULL,used BOOLEAN DEFAULT FALSE)');
+  const h=crypto.createHash('sha256').update(String(c||'').trim()).digest('hex');
+  return (await db.q('SELECT 1 FROM setup_codes WHERE code_hash=$1 AND NOT used AND expires_at>now()',[h])).length>0;
+};
 app.get('/api/setup',wrap(async(req,res)=>res.json({open:await open()})));
 app.post('/api/claim',wrap(async(req,res)=>{
   if(!await open())return res.status(403).json({error:'تم إعداد الحساب'});
-  const {name,email,password}=req.body||{};
+  const {name,email,password,code}=req.body||{};
+  if(!await codeOk(code))return res.status(403).json({error:'رمز الإعداد غير صحيح أو منتهي'});
   if(!name||!email||!password||password.length<8)return res.status(400).json({error:'كلمة المرور ٨ أحرف على الأقل'});
   const e=String(email).trim().toLowerCase();
   const u=(await db.q("UPDATE users SET name=$1,email=$2,pass=$3,claimed=true WHERE role='supervisor' AND pass='UNCLAIMED' RETURNING id,name,email,role",[name.trim(),e,hash(password)]))[0];
+  await db.q('UPDATE setup_codes SET used=true');
   res.json({token:await login(u.id),user:u});
 }));
 app.post('/api/password',auth,wrap(async(req,res)=>{
