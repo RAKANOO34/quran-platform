@@ -22,6 +22,8 @@ textarea{width:100%;padding:11px;border:1px solid #cfd8d2;border-radius:10px;fon
 .tabs{position:sticky;bottom:0;display:flex;background:#fff;border-top:2px solid var(--gold);margin:16px -16px -16px}.tabs a{flex:1;text-align:center;padding:13px 0;font-size:14px;color:#4b6358;font-weight:600;cursor:pointer}.tabs a.on{color:var(--g);border-top:3px solid var(--g);margin-top:-3px}
 .vid{position:relative;padding-top:56.25%;margin:10px 0;border-radius:12px;overflow:hidden;background:#000}.vid iframe{position:absolute;inset:0;width:100%;height:100%;border:0}.vidv{width:100%;border-radius:12px;margin:10px 0}
 .bar{height:8px;background:#e6e0cf;border-radius:8px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:var(--gold)}.course{cursor:pointer}
+.av{width:42px;height:42px;border-radius:50%;background:var(--gold);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;margin-left:12px}.person{display:flex;align-items:center}
+#pw .card{box-shadow:none;border:1px solid #e6dfd0}
 </style></head><body>
 <header><h1>﷽ منصة القرآن</h1><button id="out" hidden>خروج</button></header>
 <main id="app"></main>
@@ -42,11 +44,11 @@ async function authView(mode='login'){
   $('#sw').onclick=()=>authView(mode==='login'?'reg':'login');
   $('#go').onclick=async()=>{try{const j=await api(mode==='reg'?'register':mode==='claim'?'claim':'login',{body:{code:$('#cc')?.value,name:$('#n')?.value,email:$('#e').value,password:$('#p').value}});tok=j.token;localStorage.t=tok;me=j.user;home()}catch(e){$('#er').textContent=e.message}}
 }
-let tab=localStorage.tab||'courses';
+let tab=localStorage.tab||'chats';
 function home(){
   clearInterval(poll);$('#out').hidden=false;
   app.innerHTML=`<div class="card"><b>${esc(me.name)}</b> <span class="tag">${roleAr[me.role]}</span></div><div id="box"></div>
-  <nav class="tabs"><a data-t="courses">الدروس</a><a data-t="work">الواجبات</a>${me.role==='student'?'<a data-t="hifz">الحفظ</a>':''}<a data-t="chats">المحادثات</a><a data-t="acct">الحساب</a></nav>`;
+  <nav class="tabs"><a data-t="courses">الدروس</a><a data-t="work">الواجبات</a>${me.role==='student'?'<a data-t="hifz">الحفظ</a>':''}<a data-t="chats">${me.role==='teacher'?'طلابي':me.role==='student'?'معلمي':'المحادثات'}</a><a data-t="acct">الحساب</a></nav>`;
   document.querySelectorAll('.tabs a').forEach(a=>{if(a.dataset.t===tab)a.classList.add('on');a.onclick=()=>{tab=a.dataset.t;localStorage.tab=tab;home()}});
   if(tab==='courses')courses();else if(tab==='chats')chats();else if(tab==='work')work();else if(tab==='hifz'&&me.role==='student')hifz();else{if(me.role==='supervisor')admin();pwCard()}
 }
@@ -68,10 +70,10 @@ async function hifz(){
   $('#hb').onclick=async()=>{try{await api('hifz',{body:{surah:$('#hs').value,from_ayah:+$('#hf').value,to_ayah:+$('#ht').value}});hifz()}catch(e){$('#he').textContent=e.message}};
   box.querySelectorAll('.hd').forEach(a=>a.onclick=async()=>{await api('hifz/'+a.dataset.id,{method:'DELETE'});hifz()});
 }
-async function work(){
-  const sur=await surList(),as=await api('assignments'),box=$('#box');
+async function work(pid,into){
+  const sur=await surList(),as=(await api('assignments')).filter(a=>!pid||a.pair_id==pid),box=into||$('#box');
   let form='';
-  if(me.role==='teacher'){const cs=await api('chats');form=`<div class="card"><b>واجب جديد</b>${cs.length?`<select id="wp">${cs.map(c=>`<option value="${c.id}">${esc(c.student)}</option>`).join('')}</select><select id="wk"><option>حفظ</option><option>مراجعة</option><option>تلاوة</option></select><select id="ws">${surOpts(sur)}</select><div class="row"><input id="wf" type="number" min="1" placeholder="من آية"><input id="wt" type="number" min="1" placeholder="إلى آية"></div><input id="wd" type="date"><input id="wn" placeholder="ملاحظة (اختياري)"><div class="err" id="we"></div><button class="p" id="wb">إرسال الواجب</button>`:'<p>لا يوجد طلاب مربوطون بك بعد.</p>'}</div>`}
+  if(me.role==='teacher'){const cs=(await api('chats')).filter(c=>!pid||c.id==pid);form=`<div class="card"><b>واجب جديد</b>${cs.length?`<select id="wp">${cs.map(c=>`<option value="${c.id}">${esc(c.student)}</option>`).join('')}</select><select id="wk"><option>حفظ</option><option>مراجعة</option><option>تلاوة</option></select><select id="ws">${surOpts(sur)}</select><div class="row"><input id="wf" type="number" min="1" placeholder="من آية"><input id="wt" type="number" min="1" placeholder="إلى آية"></div><input id="wd" type="date"><input id="wn" placeholder="ملاحظة (اختياري)"><div class="err" id="we"></div><button class="p" id="wb">إرسال الواجب</button>`:'<p>لا يوجد طلاب مربوطون بك بعد.</p>'}</div>`}
   const st={new:'جديد',submitted:'بانتظار المراجعة',reviewed:'تمت المراجعة'};
   box.innerHTML=form+(as.map(a=>`<div class="card"><div class="row" style="justify-content:space-between"><b>${a.kind}: ${esc(sur[a.surah-1][0])} ${a.from_ayah}–${a.to_ayah}</b><span class="tag">${st[a.status]}</span></div>
    <small>${me.role==='student'?'المعلم: '+esc(a.teacher):me.role==='teacher'?'الطالب: '+esc(a.student):esc(a.teacher)+' ⇄ '+esc(a.student)}${a.due?' · موعد: '+String(a.due).slice(0,10):''}</small>
@@ -79,10 +81,10 @@ async function work(){
    ${a.status==='reviewed'?`<p><b style="color:${gradeCls[a.grade]}">${esc(a.grade)}</b> ${esc(a.feedback)}</p>`:''}
    ${me.role==='student'&&a.status!=='reviewed'?`<input class="sn" data-id="${a.id}" placeholder="ملاحظة للمعلم (اختياري)"><button class="p sb" data-id="${a.id}">${a.status==='new'?'سمّعت الواجب':'إعادة التسليم'}</button>`:''}
    ${me.role==='teacher'&&a.status==='submitted'?`<select class="rg" data-id="${a.id}"><option>ممتاز</option><option>جيد</option><option>يحتاج مراجعة</option></select><input class="rf" data-id="${a.id}" placeholder="تعليق"><button class="p rb" data-id="${a.id}">حفظ المراجعة</button>`:''}</div>`).join('')||'<div class="card">لا توجد واجبات.</div>');
-  if($('#wb'))$('#wb').onclick=async()=>{try{await api('assignments',{body:{pair_id:+$('#wp').value,kind:$('#wk').value,surah:$('#ws').value,from_ayah:+$('#wf').value,to_ayah:+$('#wt').value,due:$('#wd').value,note:$('#wn').value}});work()}catch(e){$('#we').textContent=e.message}};
+  if($('#wb'))$('#wb').onclick=async()=>{try{await api('assignments',{body:{pair_id:+$('#wp').value,kind:$('#wk').value,surah:$('#ws').value,from_ayah:+$('#wf').value,to_ayah:+$('#wt').value,due:$('#wd').value,note:$('#wn').value}});work(pid,into)}catch(e){$('#we').textContent=e.message}};
   const q=(c,id)=>box.querySelector(`.${c}[data-id="${id}"]`);
-  box.querySelectorAll('.sb').forEach(b=>b.onclick=async()=>{await api(`assignments/${b.dataset.id}/submit`,{body:{note:q('sn',b.dataset.id).value}});work()});
-  box.querySelectorAll('.rb').forEach(b=>b.onclick=async()=>{try{await api(`assignments/${b.dataset.id}/review`,{body:{grade:q('rg',b.dataset.id).value,feedback:q('rf',b.dataset.id).value}});work()}catch(e){alert(e.message)}});
+  box.querySelectorAll('.sb').forEach(b=>b.onclick=async()=>{await api(`assignments/${b.dataset.id}/submit`,{body:{note:q('sn',b.dataset.id).value}});work(pid,into)});
+  box.querySelectorAll('.rb').forEach(b=>b.onclick=async()=>{try{await api(`assignments/${b.dataset.id}/review`,{body:{grade:q('rg',b.dataset.id).value,feedback:q('rf',b.dataset.id).value}});work(pid,into)}catch(e){alert(e.message)}});
 }
 async function course(id){
   await course0(id);
@@ -152,15 +154,17 @@ async function admin(){
 }
 async function chats(){
   const cs=await api('chats');const d=document.createElement('div');d.className='card';
-  d.innerHTML=`<b>${me.role==='supervisor'?'كل المحادثات (مراقبة)':'محادثاتي'}</b>`+(cs.length?cs.map(c=>`<div class="item" data-id="${c.id}"><span>${me.role==='student'?'المعلم: '+esc(c.teacher):me.role==='teacher'?'الطالب: '+esc(c.student):esc(c.teacher)+' ⇄ '+esc(c.student)}</span><span>‹</span></div>`).join(''):'<p>لا توجد محادثات بعد. يربطك المشرف بمعلم أو طالب.</p>');
+  const sv=me.role==='supervisor',who=c=>me.role==='student'?c.teacher:c.student;
+  d.innerHTML=`<b>${sv?'كل المحادثات (مراقبة)':me.role==='teacher'?'طلابي':'معلمي'}</b>`+(cs.length?cs.map(c=>sv?`<div class="item" data-id="${c.id}"><span>${esc(c.teacher)} ⇄ ${esc(c.student)}</span><span>‹</span></div>`:`<div class="item person" data-id="${c.id}"><span class="av">${esc([...who(c)][0]||'؟')}</span><span style="flex:1;font-weight:600">${esc(who(c))}<br><small>${me.role==='teacher'?'اضغط للمحادثة والواجبات':'اضغط للمحادثة والواجبات'}</small></span><span>‹</span></div>`).join(''):`<p>${me.role==='student'?'لم يربطك المشرف بمعلم بعد.':'لا يوجد طلاب مربوطون بك بعد.'}</p>`);
   $('#box').appendChild(d);d.querySelectorAll('.item').forEach(i=>i.onclick=()=>openChat(cs.find(c=>c.id==i.dataset.id)));
 }
 function openChat(c){
   const ro=me.role==='supervisor';
-  app.innerHTML=`<div class="card"><div class="row"><a class="l" id="bk">‹ رجوع</a><b>${esc(c.teacher)} ⇄ ${esc(c.student)}</b></div>
+  app.innerHTML=`<div class="card"><div class="row"><a class="l" id="bk">‹ رجوع</a><b>${me.role==='student'?esc(c.teacher):me.role==='teacher'?esc(c.student):esc(c.teacher)+' ⇄ '+esc(c.student)}</b></div>
   <div class="notice">🔒 هذه المحادثة يشرف عليها مشرف المنصة لحماية الطلاب.</div><div class="chat" id="ch"></div>
-  ${ro?'<p class="notice">عرض للمشرف فقط (قراءة).</p>':'<div class="row"><input id="mi" placeholder="اكتب رسالة..."><button class="p" id="sd" style="width:80px;margin:0">إرسال</button></div>'}</div>`;
+  ${ro?'<p class="notice">عرض للمشرف فقط (قراءة).</p>':'<div class="row"><input id="mi" placeholder="اكتب رسالة..."><button class="p" id="sd" style="width:80px;margin:0">إرسال</button></div>'}</div><div id="pw"></div>`;
   $('#bk').onclick=()=>{clearInterval(poll);home()};
+  if(!ro)work(c.id,$('#pw'));
   let last=0;const load=async()=>{const ms=await api(`chats/${c.id}/messages`);const ch=$('#ch');if(!ch)return;if(ms.length&&ms[ms.length-1].id===last)return;last=ms.length?ms[ms.length-1].id:0;
     ch.innerHTML=ms.map(m=>`<div class="m ${m.sender_id===me.id?'me':''}"><small>${esc(m.sender)} · ${new Date(m.created_at).toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'})}</small>${esc(m.body)}</div>`).join('')||'<small>ابدأ المحادثة</small>';ch.scrollTop=ch.scrollHeight};
   load();clearInterval(poll);poll=setInterval(load,3000);
